@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';font-src 'self' data:;img-src 'self' data:;connect-src 'self' https://script.google.com https://script.googleusercontent.com">
+<meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#16212d" media="(prefers-color-scheme: dark)">
+<title>Health dashboard</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<style>
+@font-face{font-family:Inter;src:url(inter.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:"Space Grotesk";src:url(space-grotesk.woff2);font-weight:300 700;font-display:swap}
+:root{--bg:#f1f4f7;--surface:#fff;--ink:#13202c;--muted:#566677;--line:#dce3ea;--accent:#1d5f8e;--on:#fff;--warm:#a9500c;--good:#157a6c}
+@media(prefers-color-scheme:dark){:root{--bg:#0e1620;--surface:#16212d;--ink:#e7edf3;--muted:#94a4b4;--line:#2a3846;--accent:#72b4e3;--on:#0e1620;--warm:#eaa461;--good:#4cc2ad;color-scheme:dark}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+#bar{display:flex;align-items:center;gap:6px;background:var(--surface);border-bottom:1px solid var(--line);padding:calc(6px + env(safe-area-inset-top)) 6px 6px 14px}
+#dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--muted)}
+#bar.good #dot{background:var(--good)}#bar.warn #dot{background:var(--warm)}#bar.busy #dot{background:var(--accent);animation:p 1.2s ease-in-out infinite}
+@keyframes p{50%{opacity:.25}}
+@media(prefers-reduced-motion:reduce){#bar.busy #dot{animation:none}}
+#st{flex:1;min-width:0;padding:2px 6px}#st b{display:block;font-weight:600;font-size:.9rem;line-height:1.3}#st span{display:block;color:var(--muted);font-size:.8rem;line-height:1.35}
+.ic{flex:none;width:44px;height:44px;border:0;background:none;color:var(--ink);border-radius:10px;display:grid;place-items:center;cursor:pointer}
+.ic svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ic:disabled{color:var(--muted);opacity:.5}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{flex:1;min-height:0;position:relative}
+iframe{width:100%;height:100%;border:0;display:block;background:var(--bg)}
+#set{height:100%;overflow:auto;padding:20px 16px calc(32px + env(safe-area-inset-bottom))}
+#set>div{max-width:560px;margin:0 auto}
+h1,h2{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:600;line-height:1.2;margin:0}h1{font-size:1.5rem}h2{font-size:1.08rem;margin-top:28px}
+p{margin:8px 0}.soft{color:var(--muted);font-size:.88rem}a{color:var(--accent)}
+ol{padding-left:1.3em;margin:14px 0}li{margin:0 0 16px;padding-left:4px}
+label{display:block;font-weight:500;font-size:.88rem}
+input{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+.btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}
+</style></head><body>
+<header id="bar" hidden><i id="dot"></i><div id="st" role="status"><b></b><span></span></div>
+<button class="ic" id="ref" aria-label="Controleren op nieuwe gegevens"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
+<button class="ic" id="gear" aria-label="Instellingen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button></header>
+<main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
+<script>
+const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
+let LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
+
+/* ---- opslag op het toestel ---- */
+const idb=new Promise((ok,no)=>{const r=indexedDB.open(KEY,1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
+const kv=async(mode,fn)=>{const d=await idb;return new Promise((ok,no)=>{const t=d.transaction('kv',mode),q=fn(t.objectStore('kv'));t.oncomplete=()=>ok(q.result);t.onerror=t.onabort=()=>no(t.error)})};
+
+/* ---- tijden ---- */
+const parts=(t,o)=>Object.fromEntries(new Intl.DateTimeFormat('nl-NL',{timeZone:TZ,...o}).formatToParts(t).map(x=>[x.type,x.value]));
+const stamp=t=>{const p=parts(t,{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});return`${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`};
+const today=()=>stamp(Date.now()).slice(0,10);
+/* '2026-12-22 07:29' wordt '07:29', 'gisteren 07:29' of 'zo 20 dec 07:29' */
+function when(s){
+  const d=s.slice(0,10),h=s.slice(11);if(d===today())return h;
+  if(d===stamp(Date.now()-864e5).slice(0,10))return'gisteren '+h;
+  return new Date(d+'T12:00:00Z').toLocaleDateString('nl-NL',{weekday:'short',day:'numeric',month:'short',timeZone:'UTC'})+' '+h;
+}
+const clock=h=>{let m=Math.round((((h%24)+24)%24)*60)%1440;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+
+/* ---- dashboard ---- */
+function readMeta(html){
+  const e=/Export van (\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d)/.exec(html),m={exp:e?`${e[3]}-${e[2]}-${e[1]} ${e[4]}`:'',day:'',wake:null};
+  try{const d=JSON.parse(/<script id="data"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);m.day=d.labels.at(-1);m.wake=d.series.waketime?.at(-1)??null}catch{}
+  return m;
+}
+let parts64;
+const b64=async f=>{const b=new Uint8Array(await(await fetch(f)).arrayBuffer());let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));return btoa(s)};
+/* Het dashboard draait afgeschermd: het kan niet bij de geheime link. Grafieken en lettertypen gaan mee, zodat het ook offline werkt. */
+async function draw(html){
+  parts64??=Promise.all([fetch('chart.js').then(r=>r.text()),b64('inter.woff2'),b64('space-grotesk.woff2')]);
+  const[chart,inter,grotesk]=await parts64;
+  const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
+  const start=`<style>${font('Inter',inter)}${font('Space Grotesk',grotesk)}body{padding-top:18px!important}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
+  const end=`<script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0})<\/script>`;
+  const v=$('#view');
+  v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
+    .replace('</title>',()=>'</title>'+start).replace(/<\/body>/,()=>end+'</body>');
+}
+addEventListener('message',e=>{
+  if(e.source!==$('#view').contentWindow||!e.data)return;
+  if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab)tab=e.data.tab;
+  if(typeof e.data.scroll==='number')scroll=e.data.scroll;
+});
+async function unpack(t){
+  const b=Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+  return new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+}
+
+/* ---- koppeling ---- */
+const ERR={net:'Geen verbinding.',answer:'De koppeling geeft geen goed antwoord. Controleer of bij Wie heeft toegang "Iedereen" staat.'};
+async function call(body,url=LINK){
+  let r,o;
+  try{r=await fetch(url,{method:'POST',body:JSON.stringify(body),credentials:'omit',signal:AbortSignal.timeout?.(90000)})}catch{throw Error(ERR.net)}
+  try{o=await r.json()}catch{throw Error(ERR.answer)}
+  if(!o?.ok)throw Error(String(o?.error||ERR.answer));
+  return o;
+}
+async function take(o){
+  if(o.html){
+    const html=await unpack(o.html);if(!html.includes('id="data"'))throw Error('Het dashboard in Drive is niet compleet.');
+    COPY={at:o.dashboard,html};META=readMeta(html);await draw(html);
+    kv('readwrite',s=>s.put(COPY,'dashboard')).catch(()=>{});
+  }
+  delete o.html;S=o;S.seen=Date.now();
+}
+async function check(action='status'){
+  if(busy||!LINK)return;
+  busy=true;clearTimeout(timer);paint();
+  try{await take(await call({action,have:COPY?.at??null}));err=''}catch(e){err=e.message}
+  busy=false;paint();plan();
+}
+/* Alleen terwijl je kijkt: snel tijdens het bijwerken, rustig als er nog geen export van vandaag is. */
+function plan(){
+  clearTimeout(timer);if(document.hidden||!LINK)return;
+  waitFrom=S?.bezig?waitFrom||Date.now():0;
+  const ms=S?.bezig?(Date.now()-waitFrom<9e5?12e3:12e4):!fresh()?6e4:3e5;
+  timer=setTimeout(check,ms);
+}
+const fresh=()=>META?.exp.slice(0,10)===today();
+
+/* ---- balk ---- */
+function state(){
+  const exp=META?.exp||'',hc=S?.health?stamp(S.health):'',shown=exp?'Je ziet de export van '+when(exp)+'.':'';
+  if(err)return['warn',err,shown];
+  if(!S)return['busy','Controleren…',shown];
+  if(S.bezig)return['busy',hc>exp?`Nieuwe export van ${when(hc)} verwerken…`:'Dashboard bijwerken…',`Duurt ongeveer 2 minuten. Je ziet het hier vanzelf.`];
+  if(S.fout)return['warn','Automatisch bijwerken werkt niet',S.fout];
+  if(S.mislukt)return['warn','Bijwerken mislukt',shown+' Tik op de pijl om het opnieuw te proberen.'];
+  if(!COPY)return['warn','Er staat nog geen dashboard in Drive',''];
+  if(hc>exp)return['busy','Er staat een nieuwe export klaar',shown];
+  if(!fresh())return['warn','Nog geen export van vandaag',shown];
+  if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Export van ${when(exp)}. Synchroniseer je Fitbit en exporteer opnieuw.`];
+  return['good','Bijgewerkt',`Export van ${when(exp)}, nacht tot ${clock(META.wake)}`];
+}
+function paint(){
+  $('#bar').hidden=!LINK;$('#view').hidden=setOpen||!LINK||!COPY;$('#set').hidden=!setOpen&&!!LINK;
+  if(LINK){const[c,a,b]=state();$('#bar').className=c;$('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
+}
+$('#ref').onclick=()=>check(S?.mislukt||S&&META&&S.health&&stamp(S.health)>META.exp?'start':'status');
+$('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint()};
+
+/* ---- instellingen ---- */
+const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
+const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
+<li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
+function settings(){
+  const el=$('#set>div');
+  if(!LINK){
+    el.innerHTML=`<h1>Health dashboard koppelen</h1><p>Dit doe je één keer, het makkelijkst op je pc. Daarna plak je alleen de link op je telefoon.</p>
+<p><b>Heb je de link al?</b> Ga dan meteen naar de laatste stap.</p>${keyPart}
+<li>Open <a href="https://script.google.com/home/projects/create" target="_blank" rel="noopener">een nieuw Google-script</a>, vervang alles door de gekopieerde code en bewaar.</li>
+<li>Kies bovenin de functie <b>instellen</b>, klik op <b>Uitvoeren</b> en geef toestemming.</li>
+<li>Kies Implementeren, Nieuwe implementatie, type <b>Web-app</b>. Uitvoeren als: ik. Toegang: iedereen.</li>
+<li><label>Plak de link van de web-app<input id="url" inputmode="url" autocomplete="off" placeholder="https://script.google.com/macros/s/…/exec"></label><button class="btn pri wide" id="go">Koppelen</button><p id="msg" role="status"></p></li></ol>
+<p class="soft">Deel de link met niemand: wie hem heeft, kan je gezondheidsgegevens lezen. Hij blijft alleen op dit toestel staan.</p>`;
+    $('#go').onclick=link;
+  }else{
+    const v=S?.verloopt,d=v?Math.ceil((v-Date.now())/864e5):null;
+    el.innerHTML=`<h1>Instellingen</h1><h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent.</p>
+<button class="btn" id="force">Nu opnieuw maken</button>
+<h2>GitHub-sleutel</h2><p id="exp"></p><details><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
+<h2>Koppeling</h2><p>Ontkoppelen haalt de link en het dashboard van dit toestel. In Drive verandert niets.</p><button class="btn" id="un">Ontkoppelen</button>`;
+    $('#exp').textContent=d==null?'De verloopdatum is nog niet bekend.':d<0?'De sleutel is verlopen.':`Verloopt op ${new Date(v).toLocaleDateString('nl-NL',{day:'numeric',month:'long',year:'numeric'})}.`+(d<21?' Vernieuw hem binnenkort.':'');
+    $('#force').onclick=()=>{setOpen=false;check('start')};
+    $('#un').onclick=async e=>{
+      if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
+      localStorage.removeItem(KEY+'.link');await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
+    };
+  }
+  $('#copy').onclick=copy;
+}
+async function copy(){
+  const t=$('#tok').value.trim(),say=x=>$('#cmsg').textContent=x;
+  if(!/^(github_pat_|ghp_)\w+$/.test(t))return say('Plak eerst de sleutel. Hij begint met github_pat_.');
+  try{
+    const c=await(await fetch('koppeling.gs')).text();
+    await navigator.clipboard.writeText(c.replace("const SLEUTEL = '';",`const SLEUTEL = '${t}';`));say('Gekopieerd. Plak de code in je Google-script.');
+  }catch{say('Kopiëren lukte niet.')}
+}
+async function link(){
+  const u=$('#url').value.trim(),say=x=>$('#msg').textContent=x;
+  if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u))return say('Plak de hele link. Hij begint met https://script.google.com/macros/s/ en eindigt op /exec.');
+  say('Verbinden…');
+  try{const o=await call({action:'status',have:null},u);LINK=u;localStorage.setItem(KEY+'.link',u);await take(o);setOpen=false;paint();plan()}catch(e){if(LINK===u){err=e.message;paint()}else say(e.message)}
+}
+
+document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):check());
+addEventListener('online',()=>check());
+(async()=>{
+  if(!LINK){settings();return paint()}
+  paint();
+  try{COPY=await kv('readonly',s=>s.get('dashboard'))||null;if(COPY){META=readMeta(COPY.html);await draw(COPY.html)}}catch{}
+  paint();check();
+  navigator.storage?.persist?.();
+})();
+if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+</script></body></html>
