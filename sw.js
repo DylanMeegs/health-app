@@ -1,5 +1,5 @@
 /* Bewaart de app op het toestel, zodat hij meteen en zonder internet opent. */
-const PREFIX = 'health-app-', VERSION = PREFIX + '21f653185cda';
+const PREFIX = 'health-app-', VERSION = PREFIX + '49710b321e6a';
 const FILES = ['./', 'manifest.webmanifest', 'koppeling.gs', 'chart.js', 'inter.woff2', 'space-grotesk.woff2', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(
   caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

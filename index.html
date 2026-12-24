@@ -34,7 +34,7 @@ ol{padding-left:1.3em;margin:14px 0}li{margin:0 0 16px;padding-left:4px}
 label{display:block;font-weight:500;font-size:.88rem}
 input{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
 .btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
-.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}
+.btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}a.btn{display:inline-block;color:var(--ink);text-decoration:none;margin-right:6px}summary{cursor:pointer;font-weight:600;padding:8px 0}ul{padding-left:1.2em;margin:4px 0}ul li{margin:0 0 10px}
 </style></head><body>
 <header id="bar" hidden><i id="dot"></i><div id="st" role="status"><b></b><span></span></div>
 <button class="ic" id="ref" aria-label="Controleren op nieuwe gegevens"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
@@ -155,6 +155,7 @@ function plan(){
   const ms=S?.bezig?(Date.now()-waitFrom<9e5?12e3:12e4):!fresh()?6e4:3e5;
   timer=setTimeout(check,ms);
 }
+const keyDays=()=>S?.verloopt?Math.ceil((S.verloopt-Date.now())/864e5):null;
 const fresh=()=>META?.exp.slice(0,10)===today();
 
 /* ---- balk ---- */
@@ -170,6 +171,8 @@ function state(){
   if(!fresh())return['warn','Nog geen export van vandaag',shown];
   if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Export van ${when(exp)}. Synchroniseer je Fitbit en exporteer opnieuw.`];
   if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor je nieuwste voeding. Tik hier voor de stappen.'];
+  const kd=keyDays();
+  if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
   return['good','Bijgewerkt',`Export van ${when(exp)}, nacht tot ${clock(META.wake)}`];
 }
 function paint(){
@@ -177,7 +180,11 @@ function paint(){
   if(LINK){const[c,a,b]=state();$('#bar').className=c;$('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
 }
 $('#ref').onclick=()=>check(S?.mislukt||S&&META&&S.health&&stamp(S.health)>META.exp?'start':'status');
-$('#st').onclick=()=>{if(S&&(S.versie||1)<SCRIPT&&!setOpen)$('#gear').onclick()};
+$('#st').onclick=()=>{
+  if(setOpen||!S)return;
+  if((S.versie||1)<SCRIPT)$('#gear').onclick();
+  else if((keyDays()??99)<=14){$('#gear').onclick();const d=$('#keyd');d.open=true;d.scrollIntoView()}
+};
 $('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint()};
 
 /* ---- instellingen ---- */
@@ -200,10 +207,15 @@ function settings(){
 <p class="soft">Deel de link met niemand: wie hem heeft, kan je gezondheidsgegevens lezen. Hij blijft alleen op dit toestel staan.</p>`;
     $('#go').onclick=link;
   }else{
-    const v=S?.verloopt,d=v?Math.ceil((v-Date.now())/864e5):null;
+    const v=S?.verloopt,d=keyDays();
     el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
 <button class="btn" id="force">Nu opnieuw maken</button>
-<h2>GitHub-sleutel</h2><p id="exp"></p><details><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
+<h2>Je andere apps</h2><p><a class="btn" href="https://dylanmeegs.github.io/workout-log/" target="_blank" rel="noopener">Workout app</a> <a class="btn" href="https://dylanmeegs.github.io/voeding-app/" target="_blank" rel="noopener">Voedingsapp</a></p>
+<details><summary>Zo werken de apps samen</summary><ul><li><b>Workout app:</b> zet na elke training je sets in Drive. Het dashboard maakt daar je kracht, sets per spier en volgende training van.</li>
+<li><b>Voedingsapp:</b> zet wat je logt in Drive. Je ziet het hier meteen, en het telt mee in je gemiddelden en je onderhoud.</li>
+<li><b>Health Connect:</b> levert je slaap, hartslag, gewicht en stappen via de dagelijkse export.</li>
+<li><b>Terug naar de apps:</b> de voedingsapp haalt je gewicht en herstel uit het dashboard, voor je calorieadvies.</li></ul></details>
+<h2>GitHub-sleutel</h2><p id="exp"></p><details id="keyd"><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
 <h2>Koppeling</h2><p>Ontkoppelen haalt de link en het dashboard van dit toestel. In Drive verandert niets.</p><button class="btn" id="un">Ontkoppelen</button>`;
     $('#exp').textContent=d==null?'De verloopdatum is nog niet bekend.':d<0?'De sleutel is verlopen.':`Verloopt op ${new Date(v).toLocaleDateString('nl-NL',{day:'numeric',month:'long',year:'numeric'})}.`+(d<21?' Vernieuw hem binnenkort.':'');
     if($('#plain'))$('#plain').onclick=()=>copyCode('','#pmsg');
@@ -243,5 +255,10 @@ addEventListener('online',()=>check());
   paint();check();
   navigator.storage?.persist?.();
 })();
-if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js');
+if('serviceWorker'in navigator){
+  /* Nieuwe versie van de app: meteen tonen, tenzij je net iets invult bij de instellingen. */
+  let had=!!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!setOpen&&LINK){had=false;location.reload()}had=true});
+  navigator.serviceWorker.register('sw.js');
+}
 </script></body></html>
