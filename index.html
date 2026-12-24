@@ -42,7 +42,8 @@ input{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;paddin
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
-let LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
+const SCRIPT=2; /* gelijk aan VERSIE in koppeling.gs */
+let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
 const idb=new Promise((ok,no)=>{const r=indexedDB.open(KEY,1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -74,11 +75,44 @@ async function draw(html){
   const[chart,inter,grotesk]=await parts64;
   const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
   const start=`<style>${font('Inter',inter)}${font('Space Grotesk',grotesk)}body{padding-top:18px!important}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
-  const end=`<script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0})<\/script>`;
+  const end=`<script>(${live})(${JSON.stringify(foodMsg()).replace(/</g,'\\u003c')})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0})<\/script>`;
   const v=$('#view');
   v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
     .replace('</title>',()=>'</title>'+start).replace(/<\/body>/,()=>end+'</body>');
 }
+/* Je laatste voeding, rechtstreeks uit je voedingsapp. Deze functie draait in het dashboard zelf en wordt daar als tekst ingezet. */
+function live(first){
+  const N=(v,d=0)=>v==null?'–':v.toLocaleString('nl-NL',{maximumFractionDigits:d,minimumFractionDigits:d}),el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+  const S=JSON.parse(document.getElementById('data').textContent).series,avg=k=>{const v=(S[k]||[]).slice(-14).filter(x=>x!=null);return v.length>=3?v.reduce((a,b)=>a+b,0)/v.length:null};
+  const K=[['Calorieën','kcal','kcal','kcal_in'],['Eiwit','eiwit','g','protein'],['Koolhydraten','kh','g','carbs'],['Vet','vet','g','fat']];
+  const box=(id,parent)=>{let b=document.getElementById(id);if(!b&&parent){b=el('section','card');b.id=id;parent.prepend(b)}return b};
+  const show=m=>{
+    const small=box('live-kort',document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')),big=box('live-voeding',document.getElementById('tab-voeding'));
+    for(const b of[small,big]){
+      if(!b)continue;b.textContent='';b.hidden=!m||b===small&&!m.nu;if(b.hidden)continue;
+      b.append(el('h2','','Vandaag gegeten'),el('p','sub',m.tekst));
+      if(m.nu){
+        if(b===small){b.lastChild.remove();const p=el('p','num');p.append(el('b','',N(m.nu.kcal)+' kcal'),` · ${N(m.nu.eiwit)} g eiwit · ${N(m.nu.kh)} g koolhydraten · ${N(m.nu.vet)} g vet`);b.append(p,el('p','sub',m.kort));b.lastChild.style.margin='4px 0 0';continue}
+        const t=el('div','tiles inner');t.style.gridTemplateColumns='repeat(auto-fit,minmax(130px,1fr))';
+        for(const[n,k,u,s]of K){
+          const a=avg(s),x=el('div','tile'),v=el('span','value num',N(m.nu[k]));v.append(el('small','',u));x.append(el('span','label',n),v);
+          if(a){const bar=el('div','minibar'),f=el('span','neu');bar.style.width='100%';f.style.width=Math.min(100,(m.nu[k]||0)/a*100)+'%';bar.append(f);x.append(bar,el('span','ref',`gemiddeld ${N(a)} ${u} per dag`))}
+          t.append(x);
+        }
+        b.append(t);
+      }
+      if(m.gisteren){const p=el('p','sub',`Gisteren: ${N(m.gisteren.kcal)} kcal, ${N(m.gisteren.eiwit)} g eiwit, ${N(m.gisteren.kh)} g koolhydraten en ${N(m.gisteren.vet)} g vet.`);p.style.margin='12px 0 0';b.append(p)}
+    }
+  };
+  show(first);addEventListener('message',e=>{if(e.source===parent&&e.data&&'food'in e.data)show(e.data.food)});
+}
+function foodMsg(){
+  if(!FOOD)return null;
+  if(FOOD.fout)return{tekst:FOOD.fout};
+  const day=d=>FOOD.dagen.find(x=>x.datum===d)||null,nu=day(today()),om='Stand van '+when(stamp(FOOD.tijd));
+  return{nu,gisteren:day(stamp(Date.now()-864e5).slice(0,10)),kort:om+' uit je voedingsapp',tekst:nu?om+' uit je voedingsapp. Vandaag telt pas mee in de gemiddelden en grafieken hieronder als de dag voorbij is.':'Je hebt vandaag nog niets gelogd in je voedingsapp.'};
+}
+const sendFood=()=>$('#view').contentWindow?.postMessage({food:foodMsg()},'*');
 addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
   if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab)tab=e.data.tab;
@@ -99,11 +133,13 @@ async function call(body,url=LINK){
   return o;
 }
 async function take(o){
+  if('voeding'in o){FOOD=o.voeding;kv('readwrite',s=>s.put(FOOD,'voeding')).catch(()=>{})}
   if(o.html){
     const html=await unpack(o.html);if(!html.includes('id="data"'))throw Error('Het dashboard in Drive is niet compleet.');
     COPY={at:o.dashboard,html};META=readMeta(html);await draw(html);
     kv('readwrite',s=>s.put(COPY,'dashboard')).catch(()=>{});
   }
+  else if(COPY)sendFood();
   delete o.html;S=o;S.seen=Date.now();
 }
 async function check(action='status'){
@@ -133,6 +169,7 @@ function state(){
   if(hc>exp)return['busy','Er staat een nieuwe export klaar',shown];
   if(!fresh())return['warn','Nog geen export van vandaag',shown];
   if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Export van ${when(exp)}. Synchroniseer je Fitbit en exporteer opnieuw.`];
+  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor je nieuwste voeding. Tik hier voor de stappen.'];
   return['good','Bijgewerkt',`Export van ${when(exp)}, nacht tot ${clock(META.wake)}`];
 }
 function paint(){
@@ -140,12 +177,17 @@ function paint(){
   if(LINK){const[c,a,b]=state();$('#bar').className=c;$('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
 }
 $('#ref').onclick=()=>check(S?.mislukt||S&&META&&S.health&&stamp(S.health)>META.exp?'start':'status');
+$('#st').onclick=()=>{if(S&&(S.versie||1)<SCRIPT&&!setOpen)$('#gear').onclick()};
 $('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint()};
 
 /* ---- instellingen ---- */
 const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
 const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
 <li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
+const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je nieuwste voeding te tonen. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
+<ol><li><button class="btn pri" id="plain">Code kopiëren</button><p class="soft" id="pmsg" role="status"></p></li>
+<li>Open op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> het script van deze app (niet dat van je workout app of voedingsapp), vervang alles door de code en bewaar.</li>
+<li>Kies Implementeren, <b>Implementaties beheren</b>, en klik op het potlood.</li><li>Kies bij Versie <b>Nieuwe versie</b> en klik op Implementeren.</li><li>Open deze app opnieuw.</li></ol>`;
 function settings(){
   const el=$('#set>div');
   if(!LINK){
@@ -159,11 +201,12 @@ function settings(){
     $('#go').onclick=link;
   }else{
     const v=S?.verloopt,d=v?Math.ceil((v-Date.now())/864e5):null;
-    el.innerHTML=`<h1>Instellingen</h1><h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent.</p>
+    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
 <button class="btn" id="force">Nu opnieuw maken</button>
 <h2>GitHub-sleutel</h2><p id="exp"></p><details><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
 <h2>Koppeling</h2><p>Ontkoppelen haalt de link en het dashboard van dit toestel. In Drive verandert niets.</p><button class="btn" id="un">Ontkoppelen</button>`;
     $('#exp').textContent=d==null?'De verloopdatum is nog niet bekend.':d<0?'De sleutel is verlopen.':`Verloopt op ${new Date(v).toLocaleDateString('nl-NL',{day:'numeric',month:'long',year:'numeric'})}.`+(d<21?' Vernieuw hem binnenkort.':'');
+    if($('#plain'))$('#plain').onclick=()=>copyCode('','#pmsg');
     $('#force').onclick=()=>{setOpen=false;check('start')};
     $('#un').onclick=async e=>{
       if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
@@ -175,6 +218,10 @@ function settings(){
 async function copy(){
   const t=$('#tok').value.trim(),say=x=>$('#cmsg').textContent=x;
   if(!/^(github_pat_|ghp_)\w+$/.test(t))return say('Plak eerst de sleutel. Hij begint met github_pat_.');
+  copyCode(t,'#cmsg');
+}
+async function copyCode(t,msg){
+  const say=x=>$(msg).textContent=x;
   try{
     const c=await(await fetch('koppeling.gs')).text();
     await navigator.clipboard.writeText(c.replace("const SLEUTEL = '';",`const SLEUTEL = '${t}';`));say('Gekopieerd. Plak de code in je Google-script.');
@@ -192,7 +239,7 @@ addEventListener('online',()=>check());
 (async()=>{
   if(!LINK){settings();return paint()}
   paint();
-  try{COPY=await kv('readonly',s=>s.get('dashboard'))||null;if(COPY){META=readMeta(COPY.html);await draw(COPY.html)}}catch{}
+  try{FOOD=await kv('readonly',s=>s.get('voeding'))||null;COPY=await kv('readonly',s=>s.get('dashboard'))||null;if(COPY){META=readMeta(COPY.html);await draw(COPY.html)}}catch{}
   paint();check();
   navigator.storage?.persist?.();
 })();

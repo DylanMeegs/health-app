@@ -1,13 +1,14 @@
 /**
  * Koppeling tussen de Health app en je eigen Google Drive.
  * - Kijkt elke 5 minuten of er een nieuwe export in Drive staat en start dan het bijwerken op GitHub.
- * - Geeft het nieuwste dashboard aan de app op je telefoon.
+ * - Geeft het nieuwste dashboard aan de app op je telefoon, en je laatste voeding rechtstreeks uit het bestand van je voedingsapp.
  * De link die je bij het implementeren krijgt is geheim: wie hem heeft, kan je gezondheidsgegevens lezen.
  */
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing';
+const VERSIE = 2;                  // zo weet de app of dit script bijgewerkt moet worden
+const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
 const RUST_APP = 60000;            // open je de Health app zelf, dan is 1 minuut genoeg
@@ -39,6 +40,8 @@ function doPost(e) {
     if (m.action !== 'status' && m.action !== 'start') return antwoord({ ok: false, error: 'onbekende actie' });
     const s = metSlot(() => bekijk(true, m.action === 'start', RUST_APP));
     s.ok = true;
+    s.versie = VERSIE;
+    try { s.voeding = laatsteVoeding(); } catch (err) { s.voeding = { fout: String(err && err.message || err) }; }
     const f = dashboard();
     s.dashboard = f ? f.getLastUpdated().getTime() : null;
     if (f && s.dashboard !== m.have) s.html = Utilities.base64Encode(Utilities.gzip(f.getBlob()).getBytes());
@@ -61,7 +64,7 @@ function metSlot(fn) {
 function bekijk(magStarten, forceer, rust, zuinig) {
   const p = PropertiesService.getScriptProperties(), nu = Date.now();
   const s = { health: nieuwste(M_HEALTH, /\.(zip|db)$/i), training: nieuwste(M_TRAINING, /\.csv$/i), bezig: false, mislukt: false, fout: '' };
-  const telt = Math.max(s.health || 0, s.training && nu - s.training >= (rust || 0) ? s.training : 0);
+  const telt = Math.max(s.health || 0, s.training && nu - s.training >= (rust || 0) ? s.training : 0, oudeVoeding(p, s.health, nu, rust || 0));
   // Niets nieuws sinds de vorige geslaagde run: dan hoeft GitHub niet gevraagd te worden.
   if (zuinig && telt <= Number(p.getProperty('VERWERKT') || 0)) return s;
   try {
@@ -83,6 +86,51 @@ function bekijk(magStarten, forceer, rust, zuinig) {
     s.fout = String(err && err.message || err);
   }
   return s;
+}
+
+/**
+ * Vandaag toont de app rechtstreeks, daar is geen run voor nodig. Pas je een dag aan die al in het dashboard staat
+ * (vóór de dag van de laatste export), dan moeten de gemiddelden en adviezen wel opnieuw. Geeft de tijd van die wijziging.
+ */
+function oudeVoeding(p, health, nu, rust) {
+  const eerder = Number(p.getProperty('VOEDING_TIJD') || 0);
+  try {
+    const f = voedingBestand(), t = f ? f.getLastUpdated().getTime() : 0;
+    if (!t || !health || nu - t < rust) return eerder;
+    const grens = Utilities.formatDate(new Date(health), 'Europe/Amsterdam', 'yyyy-MM-dd'), sleutel = t + '|' + grens;
+    if (p.getProperty('VOEDING_GEZIEN') === sleutel) return eerder;
+    const rijen = leesVoeding(f).filter(r => r.datum < grens);
+    const stempel = rijen.length ? Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(rijen))) : '';
+    p.setProperty('VOEDING_GEZIEN', sleutel);
+    if (stempel === (p.getProperty('VOEDING_STEMPEL') || '')) return eerder;
+    p.setProperty('VOEDING_STEMPEL', stempel);
+    p.setProperty('VOEDING_TIJD', String(t));
+    return t;
+  } catch (err) {
+    console.warn('Voeding niet te lezen: ' + err);
+    return eerder;
+  }
+}
+function laatsteVoeding() {
+  const f = voedingBestand();
+  return f ? { tijd: f.getLastUpdated().getTime(), dagen: leesVoeding(f).slice(-14) } : null;
+}
+function voedingBestand() {
+  const d = map(M_VOEDING), it = d && d.getFilesByName(F_VOEDING);
+  while (it && it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
+  return null;
+}
+/* Alleen dagen die je in de voedingsapp zelf logde. Koolhydraten met vezels erbij, net als in het dashboard. */
+function leesVoeding(f) {
+  const [kop, ...rijen] = Utilities.parseCsv(f.getBlob().getDataAsString('UTF-8').replace(/^\uFEFF/, ''));
+  const k = n => kop.indexOf(n);
+  if (k('datum') < 0 || k('bron') < 0 || k('kcal') < 0) throw new Error('Open je voedingsapp één keer. Hij maakt dan een nieuw overzicht.');
+  const getal = (r, n) => k(n) < 0 || !r[k(n)] ? null : Number(r[k(n)]);
+  return rijen.filter(r => r[k('bron')] === 'app' && /^\d{4}-\d\d-\d\d$/.test(r[k('datum')]) && getal(r, 'kcal')).map(r => {
+    const kh = getal(r, 'carb_g');
+    return { datum: r[k('datum')], kcal: getal(r, 'kcal'), eiwit: getal(r, 'prot_g'), kh: kh === null ? null : kh + (getal(r, 'fib_g') || 0), vet: getal(r, 'fat_g'),
+      vezels: getal(r, 'fib_g'), cafeine: getal(r, 'caf_mg'), momenten: k('momenten') < 0 ? '' : r[k('momenten')] };
+  }).sort((a, b) => a.datum < b.datum ? -1 : 1);
 }
 
 function ruimte(p) {
