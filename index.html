@@ -32,7 +32,7 @@ h1,h2{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:600;line-heig
 p{margin:8px 0}.soft{color:var(--muted);font-size:.88rem}a{color:var(--accent)}
 ol{padding-left:1.3em;margin:14px 0}li{margin:0 0 16px;padding-left:4px}
 label{display:block;font-weight:500;font-size:.88rem}
-input{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
+input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
 .btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}a.btn{display:inline-block;color:var(--ink);text-decoration:none;margin-right:6px}summary{cursor:pointer;font-weight:600;padding:8px 0}ul{padding-left:1.2em;margin:4px 0}ul li{margin:0 0 10px}
 </style></head><body>
@@ -42,7 +42,7 @@ input{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;paddin
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
-const SCRIPT=2; /* gelijk aan VERSIE in koppeling.gs */
+const SCRIPT=3; /* gelijk aan VERSIE in koppeling.gs */
 let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
@@ -145,7 +145,7 @@ async function take(o){
 async function check(action='status'){
   if(busy||!LINK)return;
   busy=true;clearTimeout(timer);paint();
-  try{await take(await call({action,have:COPY?.at??null}));err=''}catch(e){err=e.message}
+  try{await take(await call({action,have:COPY?.at??null}));err='';herstelMeld()}catch(e){err=e.message}
   busy=false;paint();plan();
 }
 /* Alleen terwijl je kijkt: snel tijdens het bijwerken, rustig als er nog geen export van vandaag is. */
@@ -170,7 +170,7 @@ function state(){
   if(hc>exp)return['busy','Er staat een nieuwe export klaar',shown];
   if(!fresh())return['warn','Nog geen export van vandaag',shown];
   if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Export van ${when(exp)}. Synchroniseer je Fitbit en exporteer opnieuw.`];
-  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor je nieuwste voeding. Tik hier voor de stappen.'];
+  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor meldingen. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
   return['good','Bijgewerkt',`Export van ${when(exp)}, nacht tot ${clock(META.wake)}`];
@@ -187,11 +187,48 @@ $('#st').onclick=()=>{
 };
 $('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint()};
 
+/* ---- meldingen ---- */
+const kanMeld=()=>'serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
+const abo=async()=>kanMeld()?(await navigator.serviceWorker.ready).pushManager.getSubscription():null;
+const knul=t=>Uint8Array.from(atob(t.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+const zelfde=(a,b)=>a&&b.length===a.byteLength&&new Uint8Array(a).every((x,i)=>x===b[i]);
+async function meldAan(extra){
+  const key=knul(S.meld.sleutel),reg=await navigator.serviceWorker.ready;let s=await reg.pushManager.getSubscription(),oud;
+  if(s&&!zelfde(s.options.applicationServerKey,key)){oud=s.endpoint;await s.unsubscribe();s=null}
+  s??=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key});
+  await kv('readwrite',x=>x.put(LINK,'link'));
+  const o=await call({action:'meld',aan:s.endpoint,oud,...extra});S.meld=o.meld;localStorage.setItem(KEY+'.meld',s.endpoint);
+}
+/* Kreeg dit toestel intussen een nieuw meldadres, of is het aan de andere kant weggevallen, geef het dan opnieuw door. */
+async function herstelMeld(){
+  const was=localStorage.getItem(KEY+'.meld');if(!was||!S?.meld||!kanMeld()||Notification.permission!=='granted')return;
+  try{const s=await abo();if(!s||s.endpoint!==was||!S.meld.naar)await meldAan({oud:was})}catch{}
+}
+async function meldPaneel(){
+  const el=$('#meld');if(!el)return;
+  if(!S?.meld){el.innerHTML='<p>'+(S?'Werk eerst het script bij. De stappen staan hierboven.':'Nog geen verbinding met de koppeling.')+'</p>';return}
+  if(!kanMeld()){el.innerHTML='<p>Deze browser kan geen meldingen tonen. Open de app op je telefoon.</p>';return}
+  const aan=!!localStorage.getItem(KEY+'.meld')&&Notification.permission==='granted'&&!!await abo();
+  const tijden=[];for(let m=360;m<=720;m+=30)tijden.push(String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0'));
+  el.innerHTML=`<p>Elke ochtend hoor je hoe je nacht was. Zijn er nog geen slaapgegevens, dan krijg je een seintje om te exporteren. Wijkt er iets echt af, zoals je rusthartslag of HRV, dan komt het bericht meteen als de gegevens er zijn.</p>
+<label>Tijd<select id="mt">${tijden.map(t=>`<option${t===S.meld.tijd?' selected':''}>${t}</option>`).join('')}</select></label>
+<button class="btn${aan?'':' pri'}" id="ma">${aan?'Meldingen uitzetten':'Meldingen aanzetten'}</button>${aan?' <button class="btn" id="mp">Proefmelding sturen</button>':''}<p class="soft" id="mm" role="status"></p>`;
+  const say=t=>{const e=$('#mm');if(e)e.textContent=t};if(aan&&S.meld.fout)say('Laatste melding niet verstuurd: '+S.meld.fout);
+  const doe=async(f,t)=>{say('Even geduld…');try{await f();await meldPaneel();say(t)}catch(e){say(e.message||'Dat lukte niet.')}};
+  $('#mt').onchange=e=>doe(async()=>{S.meld=(await call({action:'meld',tijd:e.target.value})).meld},'Tijd bewaard.');
+  if($('#mp'))$('#mp').onclick=()=>doe(async()=>{await meldAan({proef:true});if(S.meld.fout)throw Error(S.meld.fout)},'Verstuurd. Hij komt binnen een halve minuut.');
+  $('#ma').onclick=()=>aan?doe(async()=>{const s=await abo();S.meld=(await call({action:'meld',uit:s.endpoint})).meld;await s.unsubscribe();localStorage.removeItem(KEY+'.meld')},'Meldingen staan uit.')
+    :doe(async()=>{
+      if(await Notification.requestPermission()!=='granted')throw Error('Je telefoon houdt meldingen tegen. Zet ze aan bij de app-info van Health, of in Chrome bij de site-instellingen.');
+      await meldAan({proef:true});if(S.meld.fout)throw Error(S.meld.fout);
+    },'Meldingen staan aan. Je krijgt nu een proefmelding.');
+}
+
 /* ---- instellingen ---- */
 const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
 const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
 <li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
-const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je nieuwste voeding te tonen. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
+const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je meldingen te kunnen sturen. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
 <ol><li><button class="btn pri" id="plain">Code kopiëren</button><p class="soft" id="pmsg" role="status"></p></li>
 <li>Open op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> het script van deze app (niet dat van je workout app of voedingsapp), vervang alles door de code en bewaar.</li>
 <li>Kies Implementeren, <b>Implementaties beheren</b>, en klik op het potlood.</li><li>Kies bij Versie <b>Nieuwe versie</b> en klik op Implementeren.</li><li>Open deze app opnieuw.</li></ol>`;
@@ -208,7 +245,7 @@ function settings(){
     $('#go').onclick=link;
   }else{
     const v=S?.verloopt,d=keyDays();
-    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
+    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Meldingen</h2><div id="meld"></div><h2>Bijwerken</h2><p>Na elke nieuwe export van Health Connect of de workout app wordt het dashboard vanzelf bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
 <button class="btn" id="force">Nu opnieuw maken</button>
 <h2>Je andere apps</h2><p><a class="btn" href="https://dylanmeegs.github.io/workout-log/" target="_blank" rel="noopener">Workout app</a> <a class="btn" href="https://dylanmeegs.github.io/voeding-app/" target="_blank" rel="noopener">Voedingsapp</a></p>
 <details><summary>Zo werken de apps samen</summary><ul><li><b>Workout app:</b> zet na elke training je sets in Drive. Het dashboard maakt daar je kracht, sets per spier en volgende training van.</li>
@@ -218,10 +255,12 @@ function settings(){
 <h2>GitHub-sleutel</h2><p id="exp"></p><details id="keyd"><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
 <h2>Koppeling</h2><p>Ontkoppelen haalt de link en het dashboard van dit toestel. In Drive verandert niets.</p><button class="btn" id="un">Ontkoppelen</button>`;
     $('#exp').textContent=d==null?'De verloopdatum is nog niet bekend.':d<0?'De sleutel is verlopen.':`Verloopt op ${new Date(v).toLocaleDateString('nl-NL',{day:'numeric',month:'long',year:'numeric'})}.`+(d<21?' Vernieuw hem binnenkort.':'');
+    meldPaneel();
     if($('#plain'))$('#plain').onclick=()=>copyCode('','#pmsg');
     $('#force').onclick=()=>{setOpen=false;check('start')};
     $('#un').onclick=async e=>{
       if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
+      const a=await abo().catch(()=>null);if(a){await call({action:'meld',uit:a.endpoint}).catch(()=>{});await a.unsubscribe().catch(()=>{})}localStorage.removeItem(KEY+'.meld');
       localStorage.removeItem(KEY+'.link');await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
     };
   }

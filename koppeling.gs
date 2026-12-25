@@ -2,12 +2,13 @@
  * Koppeling tussen de Health app en je eigen Google Drive.
  * - Kijkt elke 5 minuten of er een nieuwe export in Drive staat en start dan het bijwerken op GitHub.
  * - Geeft het nieuwste dashboard aan de app op je telefoon, en je laatste voeding rechtstreeks uit het bestand van je voedingsapp.
+ * - Stuurt 's ochtends een seintje naar je telefoon over je nacht. In dat seintje staan geen gegevens: je telefoon haalt de tekst zelf op via je geheime link.
  * De link die je bij het implementeren krijgt is geheim: wie hem heeft, kan je gezondheidsgegevens lezen.
  */
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const VERSIE = 2;                  // zo weet de app of dit script bijgewerkt moet worden
+const VERSIE = 3;                  // zo weet de app of dit script bijgewerkt moet worden
 const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
@@ -26,7 +27,11 @@ function instellen() {
 
 /* Loopt vanzelf elke 5 minuten. */
 function controleer() {
-  const s = metSlot(() => bekijk(true, false, RUST_TRIGGER, true));
+  const s = metSlot(() => {
+    const s = bekijk(true, false, RUST_TRIGGER, true);
+    try { meldingen(s); } catch (err) { console.warn('Melding mislukt: ' + err); }
+    return s;
+  });
   if (s.fout) console.warn(s.fout);
 }
 
@@ -37,10 +42,13 @@ function doGet() {
 function doPost(e) {
   try {
     const m = JSON.parse(e.postData.contents);
+    if (m.action === 'melding') return antwoord({ ok: true, melding: lees('MELDING', null) });
+    if (m.action === 'meld') return antwoord(metSlot(() => meldInstellen(m)));
     if (m.action !== 'status' && m.action !== 'start') return antwoord({ ok: false, error: 'onbekende actie' });
     const s = metSlot(() => bekijk(true, m.action === 'start', RUST_APP));
     s.ok = true;
     s.versie = VERSIE;
+    s.meld = metSlot(meldStand);
     try { s.voeding = laatsteVoeding(); } catch (err) { s.voeding = { fout: String(err && err.message || err) }; }
     const f = dashboard();
     s.dashboard = f ? f.getLastUpdated().getTime() : null;
@@ -188,4 +196,205 @@ function dashboard() {
 }
 function antwoord(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/* ------------------------------------------------------------------ meldingen */
+const WACHT = 30;                  // zoveel minuten na de meldtijd wacht hij nog op een export die al binnen is maar nog verwerkt wordt
+const PUSHDIENSTEN = /^https:\/\/([\w-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)\//;
+
+function lees(k, anders) {
+  const t = PropertiesService.getScriptProperties().getProperty(k);
+  return t ? JSON.parse(t) : anders;
+}
+function bewaar(k, v) {
+  PropertiesService.getScriptProperties().setProperty(k, JSON.stringify(v));
+}
+function meldStand() {
+  const m = lees('MELD', { tijd: '09:00', naar: [] });
+  return { sleutel: sleutels().openbaar, tijd: m.tijd, naar: m.naar.length, fout: lees('MELD_FOUT', '') };
+}
+function meldInstellen(m) {
+  const w = lees('MELD', { tijd: '09:00', naar: [] });
+  if (m.uit) w.naar = w.naar.filter(x => x !== m.uit);
+  if (m.aan) {
+    if (!PUSHDIENSTEN.test(m.aan) || m.aan.length > 1000) throw new Error('Deze browser wordt niet ondersteund voor meldingen.');
+    w.naar = w.naar.filter(x => x !== m.aan && x !== m.oud).concat(m.aan).slice(-4);
+  }
+  if (/^\d\d:\d\d$/.test(m.tijd || '')) w.tijd = m.tijd;
+  bewaar('MELD', w);
+  if (m.proef) stuur('Meldingen werken', 'Je krijgt elke dag rond ' + w.tijd + ' een bericht over je nacht.', 'proef');
+  return { ok: true, meld: meldStand() };
+}
+
+/**
+ * Eén bericht per dag over je nacht. Wijkt er iets echt af, dan komt het zodra de gegevens er zijn, anders op de meldtijd.
+ * Is er op de meldtijd nog geen slaap, dan vraagt hij om een export en volgt het bericht over je nacht daarna alsnog.
+ */
+function meldingen(s) {
+  const m = lees('MELD', null);
+  if (!m || !m.naar.length) return;
+  const nu = Utilities.formatDate(new Date(), 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm'), dag = nu.slice(0, 10), min = t => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+  const later = min(nu.slice(11)) - min(m.tijd), c = cijfers();
+  let st = lees('MELD_DAG', {});
+  if (st.dag !== dag) st = { dag: dag, afw: [] };
+  if (c && c.dag === dag && c.wek !== null) {
+    const nieuw = c.afw.filter(a => !st.afw.includes(a.k));
+    if (!st.nacht && (later >= 0 || nieuw.length)) {
+      const b = nachtbericht(c);
+      stuur(b.titel, b.tekst, 'nacht');
+      st.nacht = 1;
+    } else if (st.nacht && nieuw.length) {
+      stuur('Let op: ' + nieuw[0].kort, nieuw.map(a => a.t).join(' '), 'afwijking');
+    } else return;
+    st.afw = st.afw.concat(nieuw.map(a => a.k));
+    bewaar('MELD_DAG', st);
+  } else if (later >= 0 && !st.vraag) {
+    const export_ = s.health ? Utilities.formatDate(new Date(s.health), 'Europe/Amsterdam', 'yyyy-MM-dd HH:mm') : '', vandaag = export_.slice(0, 10) === dag;
+    const bezig = vandaag && !s.fout && !s.mislukt && (s.bezig || !c || c.exp < export_);
+    if (bezig && later < WACHT) return;
+    if (s.fout || s.mislukt || bezig) stuur('Je dashboard is niet bijgewerkt', (s.fout || 'Het bijwerken is mislukt.') + ' Open de app om het op te lossen.', 'nacht');
+    else if (vandaag) stuur('Je slaap van vannacht ontbreekt', 'De export van ' + export_.slice(11) + ' was te vroeg. Synchroniseer je Fitbit en exporteer opnieuw, dan krijg je je overzicht.', 'nacht');
+    else stuur('Nog geen slaapgegevens', 'Synchroniseer je Fitbit en maak een export in Health Connect, dan krijg je je overzicht van vannacht.', 'nacht');
+    st.vraag = 1;
+    bewaar('MELD_DAG', st);
+  }
+}
+
+function nachtbericht(c) {
+  const r = [];
+  c.afw.forEach(a => r.push(a.t));
+  let nacht = 'Van ' + klok(c.bed) + ' tot ' + klok(c.wek);
+  if (c.score !== null) nacht += ', slaapscore ' + Math.round(c.score);
+  r.push(nacht + '.');
+  if (c.wekN !== null && c.wekN - c.wek > 2) r.push('Dat is vroeg voor jou. Klopt het niet, exporteer dan opnieuw.');
+  const h = [];
+  const al = k => c.afw.some(a => a.k === k);   // staat al bij de afwijkingen
+  if (c.hrv !== null && !al('hrv')) h.push('HRV ' + Math.round(c.hrv) + ' ms' + (c.hrvN === null ? '' : ' (normaal ' + Math.round(c.hrvN) + ')'));
+  if (c.rhr !== null && !al('rhr')) h.push('rusthartslag ' + Math.round(c.rhr) + (c.rhrN === null ? '' : ' (normaal ' + Math.round(c.rhrN) + ')'));
+  if (h.length) { const t = h.join(', '); r.push(t[0].toUpperCase() + t.slice(1) + '.'); }
+  if (c.advies) r.push(c.advies);
+  const uur = komma(c.slaap, 1) + ' uur geslapen';
+  return { titel: c.afw.length ? 'Let op: ' + c.afw[0].kort : uur + (c.herstel === null ? '' : ', herstel ' + Math.round(c.herstel)), tekst: (c.afw.length ? [uur[0].toUpperCase() + uur.slice(1) + '.'] : []).concat(r).join(' ') };
+}
+const komma = (v, d) => v.toFixed(d).replace('.', ',');
+function klok(h) {
+  const m = Math.round((((h % 24) + 24) % 24) * 60) % 1440;
+  return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + m % 60).slice(-2);
+}
+
+/* De laatste nacht uit het dashboard. Alleen opnieuw gelezen als er een nieuw dashboard staat. */
+function cijfers() {
+  const f = dashboard(), stempel = f ? f.getLastUpdated().getTime() : 0, eerder = lees('MELD_CIJFERS', null);
+  if (!f || eerder && eerder.stempel === stempel) return eerder;
+  const html = f.getBlob().getDataAsString('UTF-8'), a = html.indexOf('>', html.indexOf('<script id="data"')) + 1;
+  const d = JSON.parse(html.slice(a, html.indexOf('</script>', a))), S = d.series, i = d.labels.length - 1;
+  const v = k => S[k] && S[k][i] !== null && S[k][i] !== undefined ? S[k][i] : null, e = /Export van (\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d)/.exec(html);
+  const c = { stempel: stempel, exp: e ? e[3] + '-' + e[2] + '-' + e[1] + ' ' + e[4] : '', dag: d.labels[i], slaap: v('sleep_asleep') === null ? v('sleep') : v('sleep_asleep'), score: v('sleep_score'),
+    bed: v('bedtime'), wek: v('waketime'), wekN: (normaal(S, 'waketime', i) || { gem: null }).gem, hrv: v('hrv'), hrvN: (normaal(S, 'hrv', i) || { gem: null }).gem,
+    rhr: v('rhr'), rhrN: (normaal(S, 'rhr', i) || { gem: null }).gem, herstel: v('readiness'), advies: '', afw: afwijkingen(S, i) };
+  if (c.slaap === null || c.bed === null) c.wek = null;
+  const h = herstel();
+  if (h && h.datum === c.dag) {
+    c.advies = h.tekst || '';
+    // Alleen melden als het alarm oploopt, niet elke dag dat het aan blijft staan.
+    const rang = ['geen', 'let op', 'lichtere week'], was = lees('MELD_ALARM', null), nu = Math.max(0, rang.indexOf(h.alarm));
+    if (was && was.dag === c.dag && was.op || was && nu > was.nu) {
+      if (nu) c.afw.push({ k: 'alarm' + nu, kort: nu === 2 ? 'neem een lichtere week' : 'je herstel blijft achter', t: nu === 2 ? 'Meerdere signalen wijzen al dagen op te weinig herstel.' : 'Je HRV is al dagen lager dan normaal.' });
+    }
+    bewaar('MELD_ALARM', { dag: c.dag, nu: nu, op: !!nu && !!was && (nu > was.nu || was.dag === c.dag && was.op) });
+  }
+  bewaar('MELD_CIJFERS', c);
+  return c;
+}
+function herstel() {
+  const d = map(M_BRIEFING), it = d && d.getFilesByName('herstel.json');
+  while (it && it.hasNext()) { const f = it.next(); if (!f.isTrashed()) try { return JSON.parse(f.getBlob().getDataAsString('UTF-8')); } catch (err) { return null; } }
+  return null;
+}
+function normaal(S, k, i) {
+  const w = (S[k] || []).slice(Math.max(0, i - 28), i).filter(x => x !== null);
+  if (w.length < 10) return null;
+  const gem = w.reduce((a, b) => a + b, 0) / w.length;
+  return { gem: gem, sd: Math.sqrt(w.reduce((a, b) => a + (b - gem) * (b - gem), 0) / (w.length - 1)) };
+}
+/* Streng gekozen: op je eigen gegevens komt dit neer op één of twee meldingen per maand. */
+function afwijkingen(S, i) {
+  const uit = [], v = k => S[k] ? S[k][i] : null;
+  const kijk = (k, test, maak) => {
+    const x = v(k), n = normaal(S, k, i);
+    if (x === null || x === undefined || !n || !n.sd) return;
+    if (test(x - n.gem, (x - n.gem) / n.sd, n.gem)) uit.push(Object.assign({ k: k }, maak(x, x - n.gem, n.gem)));
+  };
+  kijk('rhr', (d, z) => d >= 5 && z >= 2, (x, d, g) => ({ kort: 'je rusthartslag is hoog', t: 'Rusthartslag ' + Math.round(x) + ', ' + Math.round(d) + ' hoger dan normaal.' }));
+  kijk('hrv', (d, z, g) => z <= -2 && d / g <= -0.25, (x, d, g) => ({ kort: 'je HRV is erg laag', t: 'HRV ' + Math.round(x) + ' ms, ' + Math.round(-d / g * 100) + '% lager dan normaal.' }));
+  kijk('resp', (d, z) => d >= 1.5 && z >= 2.5, (x, d, g) => ({ kort: 'je ademhaling is sneller', t: 'Ademhaling ' + komma(x, 1) + ' per minuut, normaal ' + komma(g, 1) + '. Dat kan een vroeg teken van ziek worden zijn.' }));
+  kijk('skin_temp', (d, z) => d >= 0.8 && z >= 2.5, (x, d) => ({ kort: 'je huid was warmer', t: 'Huidtemperatuur ' + komma(d, 1) + ' graad hoger dan normaal. Dat kan een vroeg teken van ziek worden zijn.' }));
+  const uren = v('sleep_asleep');
+  if (uren !== null && uren !== undefined && uren < 5) uit.push({ k: 'kort', kort: 'je sliep heel kort', t: 'Minder dan 5 uur slaap.' });
+  return uit;
+}
+
+/* Bewaart de tekst hier en stuurt alleen een leeg seintje. Je telefoon haalt de tekst daarna op via je geheime link. */
+function stuur(titel, tekst, soort) {
+  bewaar('MELDING', { titel: titel, tekst: tekst, soort: soort, tijd: Date.now() });
+  const m = lees('MELD', { tijd: '09:00', naar: [] }), weg = [];
+  let fout = '';
+  m.naar.forEach(url => {
+    try {
+      const c = UrlFetchApp.fetch(url, { method: 'post', payload: '', contentType: 'application/octet-stream', muteHttpExceptions: true,
+        headers: { Authorization: 'vapid t=' + bewijs(url.split('/').slice(0, 3).join('/')) + ', k=' + sleutels().openbaar, TTL: '21600', Urgency: 'high' } }).getResponseCode();
+      if (c === 404 || c === 410) weg.push(url);
+      else if (c >= 300) fout = 'De meldingendienst gaf fout ' + c + '.';
+    } catch (err) { fout = String(err && err.message || err); }
+  });
+  if (weg.length) { m.naar = m.naar.filter(x => !weg.includes(x)); bewaar('MELD', m); }
+  bewaar('MELD_FOUT', fout);
+}
+
+/* Ondertekenen voor de meldingendienst (VAPID, ES256). Apps Script heeft hier geen functie voor. */
+const EC = {
+  p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+  g: [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')]
+};
+const [N0, N1, N2, N3] = [0, 1, 2, 3].map(x => BigInt(x));
+const mod = (a, m) => { const r = a % m; return r < N0 ? r + m : r; };
+function inv(a, m) {
+  let [r, s, x, y] = [mod(a, m), m, N1, N0];
+  while (r > N0) { const q = s / r; [s, r] = [r, s - q * r]; [y, x] = [x, y - q * x]; }
+  return mod(y, m);
+}
+function plus(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  if (a[0] === b[0] && a[1] !== b[1]) return null;
+  const l = a[0] === b[0] ? mod((N3 * a[0] * a[0] - N3) * inv(N2 * a[1], EC.p), EC.p) : mod((b[1] - a[1]) * inv(b[0] - a[0], EC.p), EC.p);
+  const x = mod(l * l - a[0] - b[0], EC.p);
+  return [x, mod(l * (a[0] - x) - a[1], EC.p)];
+}
+function maal(k, q) {
+  let r = null;
+  for (; k > N0; k >>= N1) { if (k & N1) r = plus(r, q); q = plus(q, q); }
+  return r;
+}
+const hex32 = v => ('0'.repeat(64) + v.toString(16)).slice(-64);
+const url64 = hex => Utilities.base64EncodeWebSafe(hex.match(/../g).map(x => { const b = parseInt(x, 16); return b > 127 ? b - 256 : b; })).replace(/=+$/, '');
+const sha = t => BigInt('0x' + Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, t).map(b => ('0' + (b & 255).toString(16)).slice(-2)).join(''));
+const toeval = () => Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid();
+let paar = null;
+function sleutels() {
+  if (paar) return paar;
+  let geheim = lees('MELD_SLEUTEL', null);
+  if (!geheim) { geheim = hex32(mod(sha(toeval()), EC.n - N1) + N1); bewaar('MELD_SLEUTEL', geheim); }
+  let openbaar = lees('MELD_OPENBAAR', null);
+  if (!openbaar) { const q = maal(BigInt('0x' + geheim), EC.g); openbaar = url64('04' + hex32(q[0]) + hex32(q[1])); bewaar('MELD_OPENBAAR', openbaar); }
+  return paar = { geheim: geheim, openbaar: openbaar };
+}
+function bewijs(dienst) {
+  const b = o => Utilities.base64EncodeWebSafe(JSON.stringify(o)).replace(/=+$/, '');
+  const t = b({ typ: 'JWT', alg: 'ES256' }) + '.' + b({ aud: dienst, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'https://dylanmeegs.github.io/health-app/' });
+  const d = BigInt('0x' + sleutels().geheim), z = sha(t);
+  for (;;) {
+    const k = mod(sha(sleutels().geheim + toeval() + t), EC.n - N1) + N1, r = mod(maal(k, EC.g)[0], EC.n), s = mod(inv(k, EC.n) * (z + r * d), EC.n);
+    if (r && s) return t + '.' + url64(hex32(r) + hex32(s));
+  }
 }
