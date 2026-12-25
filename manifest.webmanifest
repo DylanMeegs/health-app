@@ -7,11 +7,11 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#1d5f8e",
-  "theme_color": "#1d5f8e",
+  "background_color": "#101c2c",
+  "theme_color": "#101c2c",
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "herstelmeter-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "herstelmeter-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "herstelmeter-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
