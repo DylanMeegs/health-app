@@ -3,17 +3,16 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';font-src 'self' data:;img-src 'self' data:;connect-src 'self' https://script.google.com https://script.googleusercontent.com">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#16212d" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#100d17">
 <title>Health dashboard</title>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="herstelmeter-192.png"><link rel="apple-touch-icon" href="herstelmeter-192.png">
 <style>
-@font-face{font-family:Inter;src:url(inter.woff2);font-weight:100 900;font-display:swap}
-@font-face{font-family:"Space Grotesk";src:url(space-grotesk.woff2);font-weight:300 700;font-display:swap}
-:root{--bg:#f1f4f7;--surface:#fff;--ink:#13202c;--muted:#566677;--line:#dce3ea;--accent:#1d5f8e;--on:#fff;--warm:#a9500c;--good:#157a6c}
-@media(prefers-color-scheme:dark){:root{--bg:#0e1620;--surface:#16212d;--ink:#e7edf3;--muted:#94a4b4;--line:#2a3846;--accent:#72b4e3;--on:#0e1620;--warm:#eaa461;--good:#4cc2ad;color-scheme:dark}}
+@font-face{font-family:"DM Sans";src:url(dm-sans.woff2);font-weight:100 900;font-display:swap}
+@font-face{font-family:Sora;src:url(sora.woff2);font-weight:100 800;font-display:swap}
+:root{--bg:#17131f;--surface:#100d17;--ink:#f4f0fa;--muted:#b9b0c8;--line:#443b55;--accent:#78bafb;--on:#17131f;--warm:#ff8095;--good:#4fd08f;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 Inter,system-ui,sans-serif}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
 #bar{display:flex;align-items:center;gap:6px;background:var(--surface);border-bottom:1px solid var(--line);padding:calc(6px + env(safe-area-inset-top)) 6px 6px 14px}
 #dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--muted)}
 #bar.good #dot{background:var(--good)}#bar.warn #dot{background:var(--warm)}#bar.busy #dot{background:var(--accent);animation:p 1.2s ease-in-out infinite}
@@ -28,7 +27,7 @@ main{flex:1;min-height:0;position:relative}
 iframe{width:100%;height:100%;border:0;display:block;background:var(--bg)}
 #set{height:100%;overflow:auto;padding:20px 16px calc(32px + env(safe-area-inset-bottom))}
 #set>div{max-width:560px;margin:0 auto}
-h1,h2{font-family:"Space Grotesk",system-ui,sans-serif;font-weight:600;line-height:1.2;margin:0}h1{font-size:1.5rem}h2{font-size:1.08rem;margin-top:28px}
+h1,h2{font-family:Sora,system-ui,sans-serif;font-weight:600;line-height:1.2;margin:0}h1{font-size:1.5rem}h2{font-size:1.08rem;margin-top:28px}
 p{margin:8px 0}.soft{color:var(--muted);font-size:.88rem}a{color:var(--accent)}
 ol{padding-left:1.3em;margin:14px 0}li{margin:0 0 16px;padding-left:4px}
 label{display:block;font-weight:500;font-size:.88rem}
@@ -71,10 +70,10 @@ let parts64;
 const b64=async f=>{const b=new Uint8Array(await(await fetch(f)).arrayBuffer());let s='';for(let i=0;i<b.length;i+=32768)s+=String.fromCharCode(...b.subarray(i,i+32768));return btoa(s)};
 /* Het dashboard draait afgeschermd: het kan niet bij de geheime link. Grafieken en lettertypen gaan mee, zodat het ook offline werkt. */
 async function draw(html){
-  parts64??=Promise.all([fetch('chart.js').then(r=>r.text()),b64('inter.woff2'),b64('space-grotesk.woff2')]);
-  const[chart,inter,grotesk]=await parts64;
+  parts64??=Promise.all([fetch('chart.js').then(r=>r.text()),b64('dm-sans.woff2'),b64('sora.woff2')]);
+  const[chart,dmsans,sora]=await parts64;
   const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
-  const start=`<style>${font('Inter',inter)}${font('Space Grotesk',grotesk)}body{padding-top:18px!important}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
+  const start=`<style>${font('DM Sans',dmsans)}${font('Sora',sora)}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
   const end=`<script>(${live})(${JSON.stringify(foodMsg()).replace(/</g,'\\u003c')})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0})<\/script>`;
   const v=$('#view');
   v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
