@@ -74,10 +74,11 @@ async function draw(html){
   const[chart,dmsans,sora]=await parts64;
   const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
   const start=`<style>${font('DM Sans',dmsans)}${font('Sora',sora)}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
-  const end=`<script>(${live})(${JSON.stringify(foodMsg()).replace(/</g,'\\u003c')})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0})<\/script>`;
-  const v=$('#view');
+  const end=`<script>(${live})(${JSON.stringify(foodMsg()).replace(/</g,'\\u003c')})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0});addEventListener('message',e=>{if(e.source===parent&&e.data?.terug){window.__show?.('overzicht');scrollTo(0,0)}})<\/script>`;
+  const old=$('#view'),v=old.cloneNode(false); /* een nieuw venster: hetzelfde venster opnieuw vullen zou een extra stap terug opleveren */
   v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
     .replace('</title>',()=>'</title>'+start).replace(/<\/body>/,()=>end+'</body>');
+  old.replaceWith(v);
 }
 /* Je laatste voeding, rechtstreeks uit je voedingsapp. Deze functie draait in het dashboard zelf en wordt daar als tekst ingezet. */
 function live(first){
@@ -114,7 +115,7 @@ function foodMsg(){
 const sendFood=()=>$('#view').contentWindow?.postMessage({food:foodMsg()},'*');
 addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
-  if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab)tab=e.data.tab;
+  if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;hist()}
   if(typeof e.data.scroll==='number')scroll=e.data.scroll;
 });
 async function unpack(t){
@@ -184,7 +185,12 @@ $('#st').onclick=()=>{
   if((S.versie||1)<SCRIPT)$('#gear').onclick();
   else if((keyDays()??99)<=14){$('#gear').onclick();const d=$('#keyd');d.open=true;d.scrollIntoView()}
 };
-$('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint()};
+$('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint();hist()};
+/* Terug (knop of vegen) gaat altijd eerst naar Overzicht; pas vanaf Overzicht sluit de app. */
+let leaving=false;
+function hist(){const want=setOpen&&!!LINK||tab!=='overzicht',on=!!history.state?.away;if(leaving)return;if(want&&!on)history.pushState({away:1},'');else if(!want&&on){leaving=true;history.back()}}
+addEventListener('popstate',()=>{if(leaving){leaving=false;hist();return}if(history.state?.away)return;setOpen=false;tab='overzicht';scroll=0;paint();$('#view').contentWindow?.postMessage({terug:1},'*')});
+hist();
 
 /* ---- meldingen ---- */
 const kanMeld=()=>'serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
