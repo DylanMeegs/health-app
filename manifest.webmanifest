@@ -3,7 +3,7 @@
   "short_name": "Health",
   "description": "Herstel, slaap, training en voeding, automatisch bijgewerkt na elke export.",
   "lang": "nl",
-  "id": "./",
+  "id": "/health-app/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
