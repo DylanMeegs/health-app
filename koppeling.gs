@@ -2,14 +2,16 @@
  * Koppeling tussen de Health app en je eigen Google Drive.
  * - Kijkt elke 5 minuten of er een nieuwe export in Drive staat en start dan het bijwerken op GitHub.
  * - Geeft het nieuwste dashboard aan de app op je telefoon, en je laatste voeding rechtstreeks uit het bestand van je voedingsapp.
+ * - Geeft de stand van vandaag door (stappen, cardio, activiteiten) die je Fitbit-koppeling klaarzet, en bewaart het gewicht en de activiteiten die je zelf invult.
  * - Stuurt 's ochtends een seintje naar je telefoon over je nacht. In dat seintje staan geen gegevens: je telefoon haalt de tekst zelf op via je geheime link.
  * De link die je bij het implementeren krijgt is geheim: wie hem heeft, kan je gezondheidsgegevens lezen.
  */
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const VERSIE = 3;                  // zo weet de app of dit script bijgewerkt moet worden
-const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv';
+const VERSIE = 4;                  // zo weet de app of dit script bijgewerkt moet worden
+const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv',
+  M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
 const RUST_APP = 60000;            // open je de Health app zelf, dan is 1 minuut genoeg
@@ -20,6 +22,7 @@ function instellen() {
   if (SLEUTEL) p.setProperty('SLEUTEL', SLEUTEL);
   ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('controleer').timeBased().everyMinutes(5).create();
+  invoerMap();                      // vraagt meteen toestemming om je gewicht en activiteiten te mogen bewaren
   const s = bekijk(false, false);
   if (s.fout) throw new Error(s.fout);
   console.log('Gelukt. Laatste Health Connect-export: ' + (s.health ? new Date(s.health).toLocaleString('nl-NL', { timeZone: 'Europe/Amsterdam' }) : 'niet gevonden'));
@@ -44,12 +47,15 @@ function doPost(e) {
     const m = JSON.parse(e.postData.contents);
     if (m.action === 'melding') return antwoord({ ok: true, melding: lees('MELDING', null) });
     if (m.action === 'meld') return antwoord(metSlot(() => meldInstellen(m)));
+    if (m.action === 'invoer') return antwoord(metSlot(() => { bewaarInvoer(m); return { ok: true, invoer: laatsteInvoer() }; }));
     if (m.action !== 'status' && m.action !== 'start') return antwoord({ ok: false, error: 'onbekende actie' });
     const s = metSlot(() => bekijk(true, m.action === 'start', RUST_APP));
     s.ok = true;
     s.versie = VERSIE;
     s.meld = metSlot(meldStand);
     try { s.voeding = laatsteVoeding(); } catch (err) { s.voeding = { fout: String(err && err.message || err) }; }
+    try { s.vandaag = leesJson(M_FITBIT, F_VANDAAG); } catch (err) { s.vandaag = null; }
+    try { s.invoer = laatsteInvoer(); } catch (err) { s.invoer = { fout: String(err && err.message || err) }; }
     const f = dashboard();
     s.dashboard = f ? f.getLastUpdated().getTime() : null;
     if (f && s.dashboard !== m.have) s.html = Utilities.base64Encode(Utilities.gzip(f.getBlob()).getBytes());
@@ -72,7 +78,7 @@ function metSlot(fn) {
 function bekijk(magStarten, forceer, rust, zuinig) {
   const p = PropertiesService.getScriptProperties(), nu = Date.now();
   const s = { health: nieuwste(M_HEALTH, /\.(zip|db)$/i), training: nieuwste(M_TRAINING, /\.csv$/i), bezig: false, mislukt: false, fout: '' };
-  const telt = Math.max(s.health || 0, s.training && nu - s.training >= (rust || 0) ? s.training : 0, oudeVoeding(p, s.health, nu, rust || 0));
+  const telt = Math.max(s.health || 0, s.training && nu - s.training >= (rust || 0) ? s.training : 0, oudeVoeding(p, s.health, nu, rust || 0), rustig(nieuwste(M_INVOER, /^health-app-invoer\.json$/), nu));
   // Niets nieuws sinds de vorige geslaagde run: dan hoeft GitHub niet gevraagd te worden.
   if (zuinig && telt <= Number(p.getProperty('VERWERKT') || 0)) return s;
   try {
@@ -94,6 +100,53 @@ function bekijk(magStarten, forceer, rust, zuinig) {
     s.fout = String(err && err.message || err);
   }
   return s;
+}
+
+/* Vul je meer achter elkaar in, dan start het bijwerken pas als je een minuut klaar bent. */
+function rustig(t, nu) { return t && nu - t >= RUST_APP ? t : 0; }
+
+/* ------------------------------------------------------------------ zelf ingevuld: gewicht en activiteiten */
+function invoerMap() {
+  const d = map(M_INVOER);
+  if (d) return d;
+  const h = DriveApp.getFoldersByName(HOOFDMAP);
+  while (h.hasNext()) { const f = h.next(); if (!f.isTrashed()) return f.createFolder(M_INVOER); }
+  throw new Error('De map ' + HOOFDMAP + ' staat niet in je Drive.');
+}
+function bestand(d, naam) {
+  const it = d && d.getFilesByName(naam);
+  while (it && it.hasNext()) { const f = it.next(); if (!f.isTrashed()) return f; }
+  return null;
+}
+function leesJson(m, naam) {
+  const f = bestand(map(m), naam);
+  return f ? JSON.parse(f.getBlob().getDataAsString('UTF-8')) : null;
+}
+function leesInvoer() {
+  return leesJson(M_INVOER, F_INVOER) || { v: 1, gewicht: [], activiteiten: [] };   // is het bestand onleesbaar, dan stopt dit met een fout in plaats van het te overschrijven
+}
+/* bij: { id, soort: 'gewicht', t, kg, vet } of { id, soort: 'activiteit', naam, s, e }. weg: id. Dezelfde id nog eens sturen verandert niets dubbel. */
+function bewaarInvoer(m) {
+  const o = leesInvoer(), x = m.bij, id = String(m.weg || x && x.id || ''), getal = (v, a, b) => typeof v === 'number' && v >= a && v <= b, straks = Date.now() + 3600000;
+  if (!/^[\w-]{6,40}$/.test(id)) throw new Error('Onbekende invoer.');
+  let nieuw = null;
+  if (x && x.soort === 'gewicht') {
+    if (!getal(x.kg, 30, 250) || !getal(x.t, 1, straks) || x.vet !== null && !getal(x.vet, 2, 70)) throw new Error('Dit gewicht of vetpercentage klopt niet.');
+    nieuw = { id: id, t: x.t, kg: x.kg, vet: x.vet };
+  } else if (x && x.soort === 'activiteit') {
+    if (!getal(x.s, 1, straks) || !getal(x.e, x.s + 1, Math.min(straks, x.s + 864e5)) || typeof x.naam !== 'string' || !x.naam.trim()) throw new Error('Deze tijden kloppen niet.');
+    nieuw = { id: id, s: x.s, e: x.e, naam: x.naam.trim().slice(0, 40) };
+  } else if (!m.weg) throw new Error('Onbekende invoer.');
+  ['gewicht', 'activiteiten'].forEach(k => { o[k] = o[k].filter(y => y.id !== id); });
+  if (nieuw) o[x.soort === 'gewicht' ? 'gewicht' : 'activiteiten'].push(nieuw);
+  o.gewicht.sort((a, b) => a.t - b.t);
+  o.activiteiten.sort((a, b) => a.s - b.s);
+  const d = invoerMap(), f = bestand(d, F_INVOER), tekst = JSON.stringify(o);
+  if (f) f.setContent(tekst); else d.createFile(F_INVOER, tekst, 'application/json');
+}
+function laatsteInvoer() {
+  const o = leesInvoer();
+  return { gewicht: o.gewicht.slice(-10), activiteiten: o.activiteiten.slice(-20) };
 }
 
 /**

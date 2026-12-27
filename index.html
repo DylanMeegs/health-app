@@ -34,14 +34,17 @@ label{display:block;font-weight:500;font-size:.88rem}
 input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
 .btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}a.btn{display:inline-block;color:var(--ink);text-decoration:none;margin-right:6px}summary{cursor:pointer;font-weight:600;padding:8px 0}ul{padding-left:1.2em;margin:4px 0}ul li{margin:0 0 10px}
+#loop{display:flex;align-items:center;gap:10px;background:#1c3247;padding:6px 10px 6px 14px}#loop b{display:block;font-weight:600;line-height:1.3}#loop span{flex:1;min-width:0;font-variant-numeric:tabular-nums}#loop .btn{margin:0}
+.soort{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.soort .btn{margin:0;text-align:left}.rij{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}.rij span{flex:1;min-width:0}.rij .btn{margin:0;font-weight:500}.twee{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.twee>*{min-width:0}form label{margin-top:12px}.twee label{margin-top:0}
 </style></head><body>
 <header id="bar" hidden><i id="dot"></i><div id="st" role="status"><b></b><span></span></div>
 <button class="ic" id="ref" aria-label="Controleren op nieuwe gegevens"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
 <button class="ic" id="gear" aria-label="Instellingen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button></header>
+<div id="loop" hidden><span><b></b><i style="font-style:normal"></i></span><button class="btn pri">Stoppen</button></div>
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
-const SCRIPT=3; /* gelijk aan VERSIE in koppeling.gs */
+const SCRIPT=4; /* gelijk aan VERSIE in koppeling.gs */
 let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
@@ -74,7 +77,8 @@ async function draw(html){
   const[chart,dmsans,sora]=await parts64;
   const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
   const start=`<style>${font('DM Sans',dmsans)}${font('Sora',sora)}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
-  const end=`<script>(${live})(${JSON.stringify(foodMsg()).replace(/</g,'\\u003c')})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0});addEventListener('message',e=>{if(e.source===parent&&e.data?.terug){window.__show?.('overzicht');scrollTo(0,0)}})<\/script>`;
+  const veilig=o=>JSON.stringify(o).replace(/</g,'\\u003c');
+  const end=`<script>(${live})(${veilig(foodMsg())});(${liveDag})(${veilig(dagMsg())})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0});addEventListener('message',e=>{if(e.source===parent&&e.data?.terug){window.__show?.('overzicht');scrollTo(0,0)}})<\/script>`;
   const old=$('#view'),v=old.cloneNode(false); /* een nieuw venster: hetzelfde venster opnieuw vullen zou een extra stap terug opleveren */
   v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
     .replace('</title>',()=>'</title>'+start).replace(/<\/body>/,()=>end+'</body>');
@@ -112,11 +116,136 @@ function foodMsg(){
   const day=d=>FOOD.dagen.find(x=>x.datum===d)||null,nu=day(today()),om='Stand van '+when(stamp(FOOD.tijd));
   return{nu,gisteren:day(stamp(Date.now()-864e5).slice(0,10)),kort:om+' uit je voedingsapp',tekst:nu?om+' uit je voedingsapp. Vandaag telt pas mee in de gemiddelden en grafieken hieronder als de dag voorbij is.':'Je hebt vandaag nog niets gelogd in je voedingsapp.'};
 }
-const sendFood=()=>$('#view').contentWindow?.postMessage({food:foodMsg()},'*');
+const sendFood=()=>$('#view').contentWindow?.postMessage({food:foodMsg(),dag:dagMsg()},'*');
+/* De stand van vandaag, met de knoppen om zelf iets in te vullen. Draait net als live() in het dashboard zelf; de knoppen vragen de app om het scherm te openen. */
+function liveDag(first){
+  const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+  const knop=(doe,t)=>{const b=el('button','',t);b.type='button';b.style.cssText='flex:1 1 140px;min-height:44px;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);font-weight:600;cursor:pointer';b.onclick=()=>parent.postMessage({doe},'*');return b};
+  const rij=(...k)=>{const d=el('div');d.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:12px';d.append(...k);return d};
+  const show=m=>{
+    let b=document.getElementById('live-dag'),g=document.getElementById('live-gewicht');
+    if(!b){b=el('section','card');b.id='live-dag';(document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')).prepend(b)}
+    if(!g){g=el('section','card');g.id='live-gewicht';document.getElementById('tab-lichaam')?.querySelector('.kop')?.after(g)}
+    b.textContent=g.textContent='';b.append(el('h2','','Vandaag'));
+    if(m.tegels.length){const t=el('div','three');t.style.margin='10px 0 8px';for(const[k,v,o]of m.tegels){const x=el('div','t');x.style.background='var(--bg)';x.append(el('small','',k),el('b','n',v),el('small','',o));t.append(x)}b.append(t)}
+    b.append(el('p','sub',m.tekst));b.lastChild.style.margin='0';
+    if(m.act.length){const u=el('ul','plain');u.style.marginTop='12px';for(const a of m.act){const l=el('li');l.append(el('b','',a[0]),' '+a[1]);u.append(l)}b.append(u)}
+    b.append(rij(...m.loopt?[]:[knop('activiteit','Activiteit starten')],knop('gewicht','Gewicht invullen')));
+    g.append(el('h2','','Zelf invullen'),el('p','sub',m.gewicht));g.lastChild.style.margin='0';g.append(rij(knop('gewicht','Gewicht invullen')));
+  };
+  show(first);addEventListener('message',e=>{if(e.source===parent&&e.data?.dag)show(e.data.dag)});
+}
+/* ---- zelf invullen: gewicht en activiteiten ---- */
+const CARDIO=150; /* gelijk aan CARDIO_GOAL in het dashboardscript */
+const SOORTEN=['Wandelen','Loopband wandelen','Fietsen','Spinning','Hardlopen','Zwemmen','Padel','Voetbal'];
+const NAAM={Walk:'Wandelen','Treadmill walk':'Loopband wandelen',Workout:'Workout',Run:'Hardlopen','Treadmill run':'Loopband hardlopen',Bike:'Fietsen','Outdoor bike':'Fietsen',Swim:'Zwemmen',Football:'Voetbal',Soccer:'Voetbal'};
+const bak=(k,v)=>{if(v===undefined){try{return JSON.parse(localStorage.getItem(KEY+k))}catch{return null}}v===null?localStorage.removeItem(KEY+k):localStorage.setItem(KEY+k,JSON.stringify(v))};
+let VANDAAG=null,INVOER=null,wachtFout='',paneel=null;
+const kg=v=>v.toLocaleString('nl-NL',{minimumFractionDigits:1,maximumFractionDigits:2});
+const duur=ms=>{const m=Math.round(ms/6e4);return m<60?m+' min':Math.floor(m/60)+' u '+String(m%60).padStart(2,'0')};
+const nieuwId=()=>Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+/* Wat al in Drive staat, plus wat nog verstuurd moet worden. */
+function invoer(){
+  const o={gewicht:[...INVOER?.gewicht||[]],activiteiten:[...INVOER?.activiteiten||[]]};
+  for(const w of bak('.wacht')||[]){
+    const id=w.weg||w.bij.id;for(const k in o)o[k]=o[k].filter(x=>x.id!==id);
+    if(w.bij)o[w.bij.soort==='gewicht'?'gewicht':'activiteiten'].push({...w.bij,wacht:true});
+  }
+  o.gewicht.sort((a,b)=>a.t-b.t);o.activiteiten.sort((a,b)=>a.s-b.s);return o;
+}
+function dagMsg(){
+  const N=v=>v==null?'–':Math.round(v).toLocaleString('nl-NL'),v=VANDAAG?.dag===today()?VANDAAG:null,o=invoer(),eigen=o.activiteiten.filter(a=>stamp(a.e).slice(0,10)===today()),u=t=>stamp(t).slice(11);
+  const dekt=x=>eigen.some(a=>Math.min(a.e,x.e)-Math.max(a.s,x.s)>.5*(x.e-x.s));
+  const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
+  const week=v?v.week.reduce((a,b)=>a+b,0):0,w=o.gewicht.at(-1);
+  return{loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],['Cardio',N(week/CARDIO*100)+'%','deze week']]:[],
+    tekst:v?`${N(week)} van ${CARDIO} cardiominuten deze week. Gemeten tot ${u(v.laatste)}.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
+    act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
+    gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
+}
+/* Eerst op dit toestel bewaren, dan pas versturen: zonder internet raakt er niets kwijt. */
+function zet(w){bak('.wacht',[...bak('.wacht')||[],w]);sendFood();return stuurWacht()}
+let sturen=null;
+const stuurWacht=()=>sturen??=(async()=>{
+  let fout='';
+  try{
+    for(let q;(q=bak('.wacht')||[]).length;){
+      try{INVOER=(await call({action:'invoer',...q[0]})).invoer;bak('.invoer',INVOER)}
+      catch(e){if(!/klopt niet|kloppen niet|Onbekende invoer/.test(e.message))throw e;fout=e.message} /* afgekeurd: niet blijven proberen, anders blijft de rest steken */
+      bak('.wacht',(bak('.wacht')||[]).slice(1));
+    }
+    wachtFout=fout;
+  }catch(e){wachtFout=/onbekende actie/.test(e.message)?'Werk eerst je script bij, daarna wordt dit vanzelf verstuurd.':e.message}
+  sendFood();
+})().finally(()=>{sturen=null});
+function open_(f){paneel=f;setOpen=true;f();$('#set').scrollTop=0;paint();hist()}
+const sluit=()=>{setOpen=false;paneel=null;paint();hist()};
+const esc=t=>String(t).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');
+const lokaal=t=>{const d=new Date(t);return new Date(t-d.getTimezoneOffset()*6e4).toISOString().slice(0,16)};
+/* Lijstje met wat je eerder invulde. Weghalen vraagt een tweede tik. */
+function lijstje(k,tekst){
+  const l=invoer()[k].slice(-5).reverse(),d=document.createElement('div');if(!l.length)return d;
+  d.innerHTML='<h2>Eerder ingevuld</h2>'+l.map(x=>`<div class="rij"><span>${esc(tekst(x))}${x.wacht?'<br><small class="soft">nog niet verstuurd</small>':''}</span><button type="button" class="btn" data-weg="${esc(x.id)}">Weghalen</button></div>`).join('');
+  d.onclick=async e=>{const b=e.target.closest('[data-weg]');if(!b)return;if(!b.dataset.zeker){b.dataset.zeker=1;b.textContent='Zeker weten?';return}const p=zet({weg:b.dataset.weg});paneel?.();await p};
+  return d;
+}
+async function klaar(w){const p=zet(w);sluit();await p;if(wachtFout){err=wachtFout;paint()}}
+function gewichtPaneel(){
+  const el=$('#set>div'),w=invoer().gewicht.at(-1);
+  el.innerHTML=`<h1>Gewicht invullen</h1><p class="soft">Dit telt in je dashboard voor de weegschaal van die dag. Het komt niet in Google Health te staan.</p>
+<form><div class="twee"><label>Gewicht (kg)<input id="gk" inputmode="decimal" autocomplete="off" placeholder="${w?kg(w.kg):'82,5'}"></label><label>Vet (%), mag leeg<input id="gv" inputmode="decimal" autocomplete="off"></label></div>
+<label>Wanneer<input id="gt" type="datetime-local" value="${lokaal(Date.now())}"></label><button class="btn pri wide">Bewaren</button><p id="gm" role="status"></p></form>`;
+  const g=s=>{const t=$(s).value.trim().replace(',','.');return t===''?null:/^\d+(\.\d+)?$/.test(t)?+t:NaN},say=t=>$('#gm').textContent=t;
+  el.querySelector('form').onsubmit=e=>{
+    e.preventDefault();const k=g('#gk'),v=g('#gv'),t=Date.parse($('#gt').value);
+    if(!(k>=30&&k<=250))return say('Vul je gewicht in kilo in, bijvoorbeeld 82,5.');
+    if(v!==null&&!(v>=2&&v<=70))return say('Vul je vetpercentage in als getal, of laat het leeg.');
+    if(!(t<=Date.now()+6e4))return say('Kies een tijd die al geweest is.');
+    klaar({bij:{id:nieuwId(),soort:'gewicht',t:Math.min(t,Date.now()),kg:k,vet:v}});
+  };
+  el.append(lijstje('gewicht',x=>`${kg(x.kg)} kg${x.vet==null?'':', '+kg(x.vet)+'% vet'}, ${when(stamp(x.t))}`));
+}
+function activiteitPaneel(){
+  const el=$('#set>div');
+  el.innerHTML=`<h1>Activiteit starten</h1><p class="soft">Kies wat je gaat doen, dan loopt de tijd meteen. Je Fitbit meet je hartslag door; die komt erbij zodra je band heeft gesynchroniseerd.</p>
+<div class="soort">${SOORTEN.map(n=>`<button type="button" class="btn">${n}</button>`).join('')}</div>
+<form><label>Iets anders<input id="an" maxlength="40" autocomplete="off"></label><button class="btn">Starten</button> <button type="button" class="btn" id="al">Achteraf invullen</button><p id="am" role="status"></p></form>`;
+  const start=n=>{bak('.bezig',{naam:n,s:Date.now()});sluit();loop();sendFood()};
+  el.querySelector('.soort').onclick=e=>{const b=e.target.closest('button');if(b)start(b.textContent)};
+  el.querySelector('form').onsubmit=e=>{e.preventDefault();const n=$('#an').value.trim();n?start(n):$('#am').textContent='Vul in wat je gaat doen.'};
+  $('#al').onclick=()=>{const n=$('#an').value.trim();open_(()=>rondAf({naam:n,s:Date.now()-18e5},Date.now(),false))};
+  el.append(lijstje('activiteiten',x=>`${x.naam}, ${when(stamp(x.s))}, ${duur(x.e-x.s)}`));
+}
+/* Afronden: tijden zijn nog aan te passen, voor als je vergat te stoppen. */
+function rondAf(a,eind,liep){
+  const el=$('#set>div');
+  el.innerHTML=`<h1>${liep?'Activiteit bewaren':'Achteraf invullen'}</h1><form><label>Wat<input id="rn" maxlength="40" list="rl" autocomplete="off" value="${esc(a.naam)}"><datalist id="rl">${SOORTEN.map(n=>`<option>${n}</option>`).join('')}</datalist></label>
+<label>Begin<input id="rs" type="datetime-local" value="${lokaal(a.s)}"></label><label>Einde<input id="re" type="datetime-local" value="${lokaal(eind)}"></label>
+<button class="btn pri wide">Bewaren</button>${liep?'<div class="twee"><button type="button" class="btn" id="rv">Loopt nog door</button><button type="button" class="btn" id="rw">Weggooien</button></div>':''}<p id="rm" role="status"></p></form>`;
+  const say=t=>$('#rm').textContent=t,tijd=(id,was)=>$(id).value===lokaal(was)?was:Date.parse($(id).value);
+  el.querySelector('form').onsubmit=e=>{
+    e.preventDefault();const n=$('#rn').value.trim(),s=tijd('#rs',a.s),t=tijd('#re',eind);
+    if(!n)return say('Vul in wat je deed.');
+    if(!(t>s)||t>Date.now()+6e4)return say('Het einde moet na het begin liggen en al geweest zijn.');
+    if(t-s>864e5)return say('Een activiteit kan hooguit 24 uur duren.');
+    if(liep)bak('.bezig',null);loop();klaar({bij:{id:nieuwId(),soort:'activiteit',naam:n,s,e:t}});
+  };
+  if(!liep)return;
+  $('#rv').onclick=sluit;
+  $('#rw').onclick=e=>{const b=e.target;if(!b.dataset.zeker){b.dataset.zeker=1;b.textContent='Zeker weten?';return}bak('.bezig',null);sluit();loop();sendFood()};
+}
+let tik=0;
+function loop(){
+  const a=bak('.bezig');clearInterval(tik);$('#loop').hidden=!a||!LINK;if(!a)return;
+  const f=()=>{const s=Math.max(0,Math.floor((Date.now()-a.s)/1000)),h=Math.floor(s/3600);$('#loop i').textContent=(h?h+':':'')+String(Math.floor(s/60)%60).padStart(h?2:1,'0')+':'+String(s%60).padStart(2,'0')};
+  $('#loop b').textContent=a.naam;f();tik=setInterval(f,1000);
+}
+$('#loop button').onclick=()=>{const a=bak('.bezig'),t=Date.now();if(a)open_(()=>rondAf(a,t,true))};
 addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
   if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;hist()}
   if(typeof e.data.scroll==='number')scroll=e.data.scroll;
+  if(e.data.doe==='gewicht')open_(gewichtPaneel);else if(e.data.doe==='activiteit'&&!bak('.bezig'))open_(activiteitPaneel);
 });
 async function unpack(t){
   const b=Uint8Array.from(atob(t),c=>c.charCodeAt(0));
@@ -133,6 +262,8 @@ async function call(body,url=LINK){
   return o;
 }
 async function take(o){
+  if('vandaag'in o){VANDAAG=o.vandaag;bak('.vandaag',VANDAAG)}
+  if(o.invoer&&!o.invoer.fout){INVOER=o.invoer;bak('.invoer',INVOER)}
   if('voeding'in o){FOOD=o.voeding;kv('readwrite',s=>s.put(FOOD,'voeding')).catch(()=>{})}
   if(o.html){
     const html=await unpack(o.html);if(!html.includes('id="data"'))throw Error('Het dashboard in Drive is niet compleet.');
@@ -145,7 +276,7 @@ async function take(o){
 async function check(action='status'){
   if(busy||!LINK)return;
   busy=true;clearTimeout(timer);paint();
-  try{await take(await call({action,have:COPY?.at??null}));err='';herstelMeld()}catch(e){err=e.message}
+  try{await stuurWacht();await take(await call({action,have:COPY?.at??null}));err='';herstelMeld()}catch(e){err=e.message}
   busy=false;paint();plan();
 }
 /* Alleen terwijl je kijkt: snel tijdens het bijwerken, rustig als er nog geen export van vandaag is. */
@@ -170,7 +301,7 @@ function state(){
   if(hc>exp)return['busy','Er staat een nieuwe export klaar',shown];
   if(!fresh())return['warn','Nog geen export van vandaag',shown];
   if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Export van ${when(exp)}. Synchroniseer je Fitbit en exporteer opnieuw.`];
-  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor meldingen. Tik hier voor de stappen.'];
+  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor activiteiten en gewicht. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
   return['good','Bijgewerkt',`Export van ${when(exp)}, nacht tot ${clock(META.wake)}`];
@@ -185,11 +316,11 @@ $('#st').onclick=()=>{
   if((S.versie||1)<SCRIPT)$('#gear').onclick();
   else if((keyDays()??99)<=14){$('#gear').onclick();const d=$('#keyd');d.open=true;d.scrollIntoView()}
 };
-$('#gear').onclick=()=>{setOpen=!setOpen;if(setOpen)settings();paint();hist()};
+$('#gear').onclick=()=>{if(setOpen)sluit();else open_(settings)};
 /* Terug (knop of vegen) gaat altijd eerst naar Overzicht; pas vanaf Overzicht sluit de app. */
 let leaving=false;
 function hist(){const want=setOpen&&!!LINK||tab!=='overzicht',on=!!history.state?.away;if(leaving)return;if(want&&!on)history.pushState({away:1},'');else if(!want&&on){leaving=true;history.back()}}
-addEventListener('popstate',()=>{if(leaving){leaving=false;hist();return}if(history.state?.away)return;setOpen=false;tab='overzicht';scroll=0;paint();$('#view').contentWindow?.postMessage({terug:1},'*')});
+addEventListener('popstate',()=>{if(leaving){leaving=false;hist();return}if(history.state?.away)return;setOpen=false;paneel=null;tab='overzicht';scroll=0;paint();$('#view').contentWindow?.postMessage({terug:1},'*')});
 hist();
 
 /* ---- meldingen ---- */
@@ -233,9 +364,10 @@ async function meldPaneel(){
 const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
 const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
 <li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
-const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je meldingen te kunnen sturen. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
+const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om activiteiten en je gewicht te kunnen bewaren. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
 <ol><li><button class="btn pri" id="plain">Code kopiëren</button><p class="soft" id="pmsg" role="status"></p></li>
 <li>Open op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> het script van deze app (niet dat van je workout app of voedingsapp), vervang alles door de code en bewaar.</li>
+<li>Kies bovenin de functie <b>instellen</b>, klik op <b>Uitvoeren</b> en geef toestemming. Het script mag dan ook een bestand bewaren.</li>
 <li>Kies Implementeren, <b>Implementaties beheren</b>, en klik op het potlood.</li><li>Kies bij Versie <b>Nieuwe versie</b> en klik op Implementeren.</li><li>Open deze app opnieuw.</li></ol>`;
 function settings(){
   const el=$('#set>div');
@@ -256,6 +388,7 @@ function settings(){
 <details><summary>Zo werken de apps samen</summary><ul><li><b>Workout app:</b> zet na elke training je sets in Drive. Het dashboard maakt daar je kracht, sets per spier en volgende training van.</li>
 <li><b>Voedingsapp:</b> zet wat je logt in Drive. Je ziet het hier meteen, en het telt mee in je gemiddelden en je onderhoud.</li>
 <li><b>Health Connect:</b> levert je slaap, hartslag, gewicht en stappen via de dagelijkse export.</li>
+<li><b>Deze app:</b> bewaart je zelf ingevulde gewicht en activiteiten in Drive. Ze tellen mee in je dashboard.</li>
 <li><b>Terug naar de apps:</b> de voedingsapp haalt je gewicht en herstel uit het dashboard, voor je calorieadvies.</li></ul></details>
 <h2>GitHub-sleutel</h2><p id="exp"></p><details id="keyd"><summary>Sleutel vernieuwen</summary>${keyPart}<li>Open je script op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a>, vervang alles door de code, bewaar, en voer <b>instellen</b> uit. De link blijft hetzelfde.</li></ol></details>
 <h2>Koppeling</h2><p>Ontkoppelen haalt de link en het dashboard van dit toestel. In Drive verandert niets.</p><button class="btn" id="un">Ontkoppelen</button>`;
@@ -266,7 +399,7 @@ function settings(){
     $('#un').onclick=async e=>{
       if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
       const a=await abo().catch(()=>null);if(a){await call({action:'meld',uit:a.endpoint}).catch(()=>{});await a.unsubscribe().catch(()=>{})}localStorage.removeItem(KEY+'.meld');
-      localStorage.removeItem(KEY+'.link');await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
+      localStorage.removeItem(KEY+'.link');for(const k of['.vandaag','.invoer','.wacht','.bezig'])bak(k,null);await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
     };
   }
   $('#copy').onclick=copy;
@@ -287,7 +420,7 @@ async function link(){
   const u=$('#url').value.trim(),say=x=>$('#msg').textContent=x;
   if(!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u))return say('Plak de hele link. Hij begint met https://script.google.com/macros/s/ en eindigt op /exec.');
   say('Verbinden…');
-  try{const o=await call({action:'status',have:null},u);LINK=u;localStorage.setItem(KEY+'.link',u);await take(o);setOpen=false;paint();plan()}catch(e){if(LINK===u){err=e.message;paint()}else say(e.message)}
+  try{const o=await call({action:'status',have:null},u);LINK=u;localStorage.setItem(KEY+'.link',u);await take(o);setOpen=false;paneel=null;paint();plan()}catch(e){if(LINK===u){err=e.message;paint()}else say(e.message)}
 }
 
 document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):check());
@@ -295,6 +428,7 @@ addEventListener('online',()=>check());
 (async()=>{
   if(!LINK){settings();return paint()}
   paint();
+  VANDAAG=bak('.vandaag');INVOER=bak('.invoer');loop();
   try{FOOD=await kv('readonly',s=>s.get('voeding'))||null;COPY=await kv('readonly',s=>s.get('dashboard'))||null;if(COPY){META=readMeta(COPY.html);await draw(COPY.html)}}catch{}
   paint();check();
   navigator.storage?.persist?.();
