@@ -247,40 +247,48 @@ function rondAf(a,eind,liep){
 }
 /* ---- live hartslag: rechtstreeks van de band via Bluetooth (standaard hartslagprofiel), wordt nergens bewaard ---- */
 const ZONES=[[0,'Rustig','#8d86a0'],[.6,'Licht','#35c4b5'],[.7,'Matig','#78bafb'],[.8,'Zwaar','#ff9d5c'],[.9,'Maximaal','#c08bff']]; /* zelfde grenzen als in het dashboard */
-const HR={dev:null,bpm:0,at:0,staat:'',fout:'',beurt:0,slot:null};
+const HR={dev:null,bpm:0,at:0,staat:'',fout:'',code:'',beurt:0,slot:null,sinds:0,ooit:false};
 const hrNu=()=>HR.bpm&&Date.now()-HR.at<1e4?HR.bpm:0;
 const slaap=ms=>new Promise(r=>setTimeout(r,ms));
 function hrLees(d){
   const f=d.getUint8(0),b=f&1?d.getUint16(1,true):d.getUint8(1);
-  HR.bpm=(f&6)===4?0:b;HR.at=Date.now();hrToon(); /* 4: de band meldt dat hij geen contact met je huid heeft */
+  HR.bpm=(f&6)===4?0:b;HR.at=Date.now();HR.ooit=true;hrToon(); /* 4: de band meldt dat hij geen contact met je huid heeft */
 }
 async function hrLijn(beurt){
   const g=await HR.dev.gatt.connect();
   if(beurt!==HR.beurt){if(!HR.staat)g.disconnect();return}
   const c=await(await g.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
-  c.addEventListener('characteristicvaluechanged',e=>hrLees(e.target.value));await c.startNotifications();
+  c.addEventListener('characteristicvaluechanged',e=>hrLees(e.target.value));
+  /* De Fitbit Air wil eerst koppelen. Mislukt dit zolang je de vraag nog niet hebt goedgekeurd, houd de verbinding dan vast en probeer het opnieuw. */
+  for(let n=0;;n++){
+    try{return await c.startNotifications()}
+    catch(e){HR.code=e.name;if(n>=12||!g.connected||beurt!==HR.beurt)throw e;HR.staat='vraag';hrToon();await slaap(3e3)}
+  }
 }
 /* Valt de verbinding weg, dan proberen we het 10 minuten lang opnieuw. */
 async function hrVerbind(opnieuw){
   const beurt=++HR.beurt,tot=Date.now()+6e5;HR.fout='';HR.staat=opnieuw?'weg':'zoekt';hrToon();
   for(let w=1e3;;w=Math.min(w*2,15e3)){
-    try{await hrLijn(beurt);if(beurt!==HR.beurt)return;if(!HR.dev.gatt.connected)throw Error();HR.staat='aan';hrWakker();return hrToon()}
-    catch{
+    try{await hrLijn(beurt);if(beurt!==HR.beurt)return;if(!HR.dev.gatt.connected)throw Error();HR.staat='aan';HR.code='';HR.ooit=false;HR.sinds=Date.now();hrWakker();return hrToon()}
+    catch(e){
+      HR.code=e.name||'';if(beurt===HR.beurt&&HR.staat==='vraag'){HR.staat='zoekt';hrToon()}
       if(beurt!==HR.beurt)return;
-      if(!opnieuw&&w>=4e3||Date.now()>tot){hrStop();HR.fout='Verbinden lukt niet. Staat Share heart rate nog aan in Google Health? Probeer het dan opnieuw.';return hrToon()}
+      if(!opnieuw&&w>=4e3||Date.now()>tot){hrStop();HR.fout=`Verbinden lukt niet. Laat in Google Health het scherm Share heart rate open staan, kom terug en probeer het opnieuw.${HR.code?` (${HR.code})`:''}`;return hrToon()}
       await slaap(w);if(beurt!==HR.beurt)return;
     }
   }
 }
-async function hrKies(){
+/* Verbonden, maar na 45 seconden nog nooit een meting: opnieuw verbinden, want de Fitbit vraagt soms pas dan om toestemming. */
+function hrStil(){if(HR.staat==='aan'&&!HR.ooit&&!document.hidden&&Date.now()-HR.sinds>45e3){HR.beurt++;HR.staat='weg';try{HR.dev.gatt.disconnect()}catch{}hrVerbind(true)}}
+async function hrKies(alles){
   HR.fout='';
   try{
     if(!await navigator.bluetooth.getAvailability())throw Error('uit');
-    const d=await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']},{namePrefix:'Fitbit'},{namePrefix:'Google Fitbit'}],optionalServices:['heart_rate']});
+    const d=await navigator.bluetooth.requestDevice({...alles?{acceptAllDevices:true}:{filters:[{services:['heart_rate']},{namePrefix:'Fitbit'},{namePrefix:'Google Fitbit'}]},optionalServices:['heart_rate']});
     if(!bak('.bezig'))return;
     if(d!==HR.dev){hrStop();HR.dev=d;d.addEventListener('gattserverdisconnected',()=>{if(HR.dev===d&&HR.staat==='aan')hrVerbind(true)})}
     await hrVerbind();
-  }catch(e){HR.fout=e.message==='uit'?'Zet eerst Bluetooth aan op je telefoon.':e.name==='NotFoundError'?'Geen band gekozen. Stond je Fitbit er niet bij? Zet dan eerst Share heart rate aan, zoals hieronder staat.':'Chrome mag Bluetooth niet gebruiken. Geef Chrome toestemming voor Apparaten in de buurt.';hrToon()}
+  }catch(e){HR.fout=e.message==='uit'?'Zet eerst Bluetooth aan op je telefoon.':e.name==='NotFoundError'?'Geen band gekozen. Stond je Fitbit er niet bij? Volg dan de stappen hieronder, of tik op Alle apparaten tonen.':'Chrome mag Bluetooth niet gebruiken. Geef Chrome toestemming voor Apparaten in de buurt.'+` (${e.name})`;HR.alles=true;hrToon()}
 }
 function hrStop(){HR.beurt++;HR.staat='';HR.bpm=0;try{HR.dev?.gatt.disconnect()}catch{}HR.slot?.release().catch(()=>{});HR.slot=null}
 /* Scherm aan houden: met het scherm uit zet Android de app stil. */
@@ -295,24 +303,24 @@ function hrToon(){
   el.querySelector('b').textContent=b||'–';
   $('#hz').textContent=z>=0?`${ZONES[z][1]}, ${Math.round(b/max*100)}% van je maximum`:'';
   $('#hzs').hidden=!max;[...$('#hzs').children].forEach((x,i)=>x.classList.toggle('nu',i===z));
-  $('#hm').textContent=HR.fout||{zoekt:'Verbinden met je band…',weg:'Verbinding weg, ik probeer het opnieuw…',aan:b?'Laat de app open. Je scherm blijft aan zolang je hartslag binnenkomt.':'Verbonden, maar ik krijg geen hartslag. Zit je band goed om?'}[HR.staat]||'';
-  $('#hk').hidden=!!HR.staat;$('#hu').hidden=!HR.staat;$('#hh').hidden=HR.staat==='aan';
+  $('#hm').textContent=HR.fout||{zoekt:'Verbinden met je band…',weg:'Verbinding weg, ik probeer het opnieuw…',aan:b?'Laat de app open. Je scherm blijft aan zolang je hartslag binnenkomt.':HR.ooit?'Er komt even geen hartslag binnen. Zit je band goed om?':'Verbonden, maar er komt nog geen hartslag binnen. Open Google Health en keur het verzoek om je hartslag te delen goed. Kom dan hier terug.',vraag:'Je Fitbit vraagt om toestemming. Keur het koppelverzoek goed, in de melding op je telefoon of in Google Health.'}[HR.staat]||'';
+  $('#hk').hidden=!!HR.staat;$('#hu').hidden=!HR.staat;$('#ha').hidden=!!HR.staat||!HR.alles;$('#hh').hidden=!!b;
 }
 function livePaneel(){
   const a=bak('.bezig'),el=$('#set>div');if(!a)return sluit();
   el.innerHTML=`<h1>${esc(a.naam)}</h1><p class="klok" id="klok"></p>`+(navigator.bluetooth?`<div class="hs" id="hs"><b>–</b><span>bpm</span><p id="hz"></p></div>
 <div class="zones" id="hzs">${ZONES.map(z=>`<i style="--k:${z[2]}">${z[1]}</i>`).join('')}</div>
-<p class="soft" id="hm" role="status"></p><button type="button" class="btn pri wide" id="hk">Hartslag live volgen</button><button type="button" class="btn wide" id="hu">Hartslag loskoppelen</button>
-<details id="hh"><summary>Zo zet je het aan op je Fitbit</summary><ol><li>Open Google Health en tik linksboven op <b>Connections</b> en dan op je Fitbit Air.</li><li>Tik op <b>Share heart rate</b> en dan op <b>Get started</b>.</li><li>Kom hier terug, tik op <b>Hartslag live volgen</b> en kies je Fitbit.</li></ol><p class="soft">Delen kost extra batterij. Zet het na afloop weer uit.</p></details>`
+<p class="soft" id="hm" role="status"></p><button type="button" class="btn pri wide" id="hk">Hartslag live volgen</button><button type="button" class="btn wide" id="ha" hidden>Alle apparaten tonen</button><button type="button" class="btn wide" id="hu">Hartslag loskoppelen</button>
+<details id="hh"><summary>Zo zet je het aan op je Fitbit</summary><ol><li>Open Google Health en tik linksboven op <b>Connections</b> en dan op je Fitbit Air.</li><li>Tik op <b>Share heart rate</b> en dan op <b>Get started</b>. Zet ook <b>Always visible</b> aan als je dat ziet staan.</li><li>Laat dat scherm open staan en wissel naar deze app.</li><li>Tik op <b>Hartslag live volgen</b> en kies je Fitbit.</li><li>Vraagt je telefoon of Google Health of je wilt koppelen of delen? Keur dat goed en kom hier terug.</li></ol><p class="soft">Delen kost extra batterij. Zet het na afloop weer uit.</p></details>`
   :'<p class="soft">Live hartslag werkt alleen in Chrome op je telefoon of pc. Je hartslag komt later in je dashboard, zodra je band heeft gesynchroniseerd.</p>')+'<button type="button" class="btn wide" id="hd">Naar je dashboard</button>';
   $('#hd').onclick=sluit;
-  if(navigator.bluetooth){$('#hk').onclick=hrKies;$('#hu').onclick=()=>{hrStop();HR.fout='';hrToon()}}
+  if(navigator.bluetooth){$('#hk').onclick=()=>hrKies();$('#ha').onclick=()=>hrKies(true);$('#hu').onclick=()=>{hrStop();HR.fout='';hrToon()}}
   loop();
 }
 let tik=0;
 function loop(){
   const a=bak('.bezig');clearInterval(tik);$('#loop').hidden=!a||!LINK;if(!a)return hrStop();
-  const f=()=>{const s=Math.max(0,Math.floor((Date.now()-a.s)/1000)),h=Math.floor(s/3600);const t=(h?h+':':'')+String(Math.floor(s/60)%60).padStart(h?2:1,'0')+':'+String(s%60).padStart(2,'0'),b=hrNu();$('#loop i').textContent=t+(b?`, ${b} bpm`:'');if($('#klok'))$('#klok').textContent=t;hrToon()};
+  const f=()=>{const s=Math.max(0,Math.floor((Date.now()-a.s)/1000)),h=Math.floor(s/3600);const t=(h?h+':':'')+String(Math.floor(s/60)%60).padStart(h?2:1,'0')+':'+String(s%60).padStart(2,'0'),b=hrNu();$('#loop i').textContent=t+(b?`, ${b} bpm`:'');if($('#klok'))$('#klok').textContent=t;hrStil();hrToon()};
   $('#loop b').textContent=a.naam;f();tik=setInterval(f,1000);
 }
 $('#loop .naar').onclick=()=>open_(livePaneel);
