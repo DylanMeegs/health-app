@@ -69,6 +69,7 @@ const clock=h=>{let m=Math.round((((h%24)+24)%24)*60)%1440;return String(m/60|0)
 function readMeta(html){
   const e=/Export van (\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d)/.exec(html),m={exp:e?`${e[3]}-${e[2]}-${e[1]} ${e[4]}`:'',day:'',wake:null};
   try{const d=JSON.parse(/<script id="data"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);m.day=d.labels.at(-1);m.wake=d.series.waketime?.at(-1)??null}catch{}
+  try{m.cardio=JSON.parse(/<script id="cardio"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1])}catch{}
   m.hrmax=+/percentage van (\d{2,3}) bpm/.exec(html)?.[1]||null; /* tekst bij Tijd in hartslagzones in het dashboard */
   return m;
 }
@@ -156,13 +157,20 @@ function invoer(){
   }
   o.gewicht.sort((a,b)=>a.t-b.t);o.activiteiten.sort((a,b)=>a.s-b.s);return o;
 }
+/* Cardio-challenge: het weekdoel komt uit het dashboard, de minuten rechtstreeks van je Fitbit. */
+function cardio(v){
+  const N=x=>Math.round(x).toLocaleString('nl-NL'),c=META?.cardio,wd=(new Date(today()+'T12:00:00Z').getUTCDay()+6)%7,ma=new Date(Date.parse(today()+'T12:00:00Z')-wd*864e5).toISOString().slice(0,10),w=v.week.reduce((x,y)=>x+(y||0),0);
+  if(!c?.start||ma<c.start)return{tegel:['Cardio',N(w/CARDIO*100)+'%','deze week'],tekst:`${N(w)} van ${CARDIO} cardiominuten deze week.`};
+  if(c.ma!==ma||!c.doel)return{tegel:['Cardio',N(w)+' min','deze week'],tekst:'Je nieuwe weekdoel verschijnt zodra je dashboard is bijgewerkt.'};
+  return{tegel:['Challenge',N(w/c.doel*100)+'%','deze week'],tekst:`Cardio-challenge${Math.round(w)>=c.doel?' gehaald':''}: ${N(w)} van ${c.doel} minuten.`};
+}
 function dagMsg(){
   const N=v=>v==null?'–':Math.round(v).toLocaleString('nl-NL'),v=VANDAAG?.dag===today()?VANDAAG:null,o=invoer(),eigen=o.activiteiten.filter(a=>stamp(a.e).slice(0,10)===today()),u=t=>stamp(t).slice(11);
   const dekt=x=>eigen.some(a=>Math.min(a.e,x.e)-Math.max(a.s,x.s)>.5*(x.e-x.s));
   const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
-  const week=v?v.week.reduce((a,b)=>a+b,0):0,w=o.gewicht.at(-1);
-  return{loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],['Cardio',N(week/CARDIO*100)+'%','deze week']]:[],
-    tekst:v?`${N(week)} van ${CARDIO} cardiominuten deze week. Gemeten tot ${u(v.laatste)}.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
+  const c=v&&cardio(v),w=o.gewicht.at(-1);
+  return{loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
+    tekst:v?`${c.tekst} Gemeten tot ${u(v.laatste)}.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
     act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
     gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
 }
