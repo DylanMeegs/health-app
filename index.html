@@ -170,7 +170,7 @@ function dagMsg(){
   const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
   const c=v&&cardio(v),w=o.gewicht.at(-1);
   return{loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
-    tekst:v?`${c.tekst} Gemeten tot ${u(v.laatste)}.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
+    tekst:v?`${c.tekst} Gemeten tot ${u(v.laatste)}. Een activiteit die je Fitbit herkent, komt hier meestal binnen een kwartier nadat hij heeft gesynchroniseerd.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
     act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
     gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
 }
@@ -377,7 +377,7 @@ const fresh=()=>META?.exp.slice(0,10)===today();
 /* De Fitbit-koppeling zet eerst de gegevens klaar en geeft daarna pas een seintje: een verschil van een minuut is geen nieuwe levering. */
 const nieuwer=(t,exp)=>!!t&&stamp(t-12e4)>exp;
 function state(){
-  const exp=META?.exp||'',hc=S?.health?stamp(S.health):'',shown=exp?'Je ziet de gegevens van '+when(exp)+'.':'',nieuw=nieuwer(S?.health,exp);
+  const exp=META?.exp||'',hc=S?.health?stamp(S.health):'',shown=exp?'Je dashboard is van '+when(exp)+'.':'',live=VANDAAG?.dag===today()&&VANDAAG.laatste?stamp(VANDAAG.laatste):'',nieuw=nieuwer(S?.health,exp);
   if(err)return['warn',err,shown];
   if(!S)return['busy','Controleren…',shown];
   if(S.bezig)return['busy',nieuw?`Nieuwe gegevens van ${when(hc)} verwerken…`:'Dashboard bijwerken…',`Duurt ongeveer 2 minuten. Je ziet het hier vanzelf.`];
@@ -390,7 +390,7 @@ function state(){
   if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor activiteiten en gewicht. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
-  return['good','Bijgewerkt',`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
+  return['good','Bijgewerkt',live>exp?`Vandaag gemeten tot ${live.slice(11)}, rest van je dashboard van ${when(exp)}`:`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
 }
 function paint(){
   $('#bar').hidden=!LINK;$('#view').hidden=setOpen||!LINK||!COPY;$('#set').hidden=!setOpen&&!!LINK;
