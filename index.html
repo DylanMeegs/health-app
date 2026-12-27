@@ -34,13 +34,15 @@ label{display:block;font-weight:500;font-size:.88rem}
 input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink)}
 .btn{font:inherit;font-weight:600;min-height:44px;padding:9px 16px;margin-top:8px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);cursor:pointer}
 .btn.pri{background:var(--accent);border-color:var(--accent);color:var(--on)}.btn.wide{width:100%}a.btn{display:inline-block;color:var(--ink);text-decoration:none;margin-right:6px}summary{cursor:pointer;font-weight:600;padding:8px 0}ul{padding-left:1.2em;margin:4px 0}ul li{margin:0 0 10px}
-#loop{display:flex;align-items:center;gap:10px;background:#1c3247;padding:6px 10px 6px 14px}#loop b{display:block;font-weight:600;line-height:1.3}#loop span{flex:1;min-width:0;font-variant-numeric:tabular-nums}#loop .btn{margin:0}
+#loop{display:flex;align-items:center;gap:10px;background:#1c3247;padding:6px 10px 6px 14px}#loop b{display:block;font-weight:600;line-height:1.3}#loop .naar{flex:1;min-width:0;min-height:44px;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;font-variant-numeric:tabular-nums;cursor:pointer}#loop .btn{margin:0}
+.hs{text-align:center;margin:18px 0 6px;font-variant-numeric:tabular-nums}.hs b{font:600 5.5rem/1 Sora,system-ui,sans-serif}.hs span{color:var(--muted);margin-left:6px}.hs p{margin:6px 0 0;font-weight:600;min-height:1.5em}
+.zones{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:14px 0}.zones i{font-style:normal;font-size:.8rem;text-align:center;color:var(--muted);border-top:10px solid color-mix(in srgb,var(--k) 35%,transparent);padding-top:4px}.zones i.nu{border-color:var(--k);color:var(--ink);font-weight:600}.klok{text-align:center;font-size:1.4rem;font-variant-numeric:tabular-nums}
 .soort{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}.soort .btn{margin:0;text-align:left}.rij{display:flex;align-items:center;gap:10px;border-top:1px solid var(--line);padding:8px 0}.rij span{flex:1;min-width:0}.rij .btn{margin:0;font-weight:500}.twee{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.twee>*{min-width:0}form label{margin-top:12px}.twee label{margin-top:0}
 </style></head><body>
 <header id="bar" hidden><i id="dot"></i><div id="st" role="status"><b></b><span></span></div>
 <button class="ic" id="ref" aria-label="Controleren op nieuwe gegevens"><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/></svg></button>
 <button class="ic" id="gear" aria-label="Instellingen"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg></button></header>
-<div id="loop" hidden><span><b></b><i style="font-style:normal"></i></span><button class="btn pri">Stoppen</button></div>
+<div id="loop" hidden><button class="naar" aria-label="Lopende activiteit openen"><b></b><i style="font-style:normal"></i></button><button class="btn pri">Stoppen</button></div>
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
@@ -67,6 +69,7 @@ const clock=h=>{let m=Math.round((((h%24)+24)%24)*60)%1440;return String(m/60|0)
 function readMeta(html){
   const e=/Export van (\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d)/.exec(html),m={exp:e?`${e[3]}-${e[2]}-${e[1]} ${e[4]}`:'',day:'',wake:null};
   try{const d=JSON.parse(/<script id="data"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);m.day=d.labels.at(-1);m.wake=d.series.waketime?.at(-1)??null}catch{}
+  m.hrmax=+/percentage van (\d{2,3}) bpm/.exec(html)?.[1]||null; /* tekst bij Tijd in hartslagzones in het dashboard */
   return m;
 }
 let parts64;
@@ -207,10 +210,10 @@ function gewichtPaneel(){
 }
 function activiteitPaneel(){
   const el=$('#set>div');
-  el.innerHTML=`<h1>Activiteit starten</h1><p class="soft">Kies wat je gaat doen, dan loopt de tijd meteen. Je Fitbit meet je hartslag door; die komt erbij zodra je band heeft gesynchroniseerd.</p>
+  el.innerHTML=`<h1>Activiteit starten</h1><p class="soft">Kies wat je gaat doen, dan loopt de tijd meteen. Daarna kun je je hartslag live volgen.</p>
 <div class="soort">${SOORTEN.map(n=>`<button type="button" class="btn">${n}</button>`).join('')}</div>
 <form><label>Iets anders<input id="an" maxlength="40" autocomplete="off"></label><button class="btn">Starten</button> <button type="button" class="btn" id="al">Achteraf invullen</button><p id="am" role="status"></p></form>`;
-  const start=n=>{bak('.bezig',{naam:n,s:Date.now()});sluit();loop();sendFood()};
+  const start=n=>{bak('.bezig',{naam:n,s:Date.now()});loop();sendFood();open_(livePaneel);if(HR.dev)hrVerbind()};
   el.querySelector('.soort').onclick=e=>{const b=e.target.closest('button');if(b)start(b.textContent)};
   el.querySelector('form').onsubmit=e=>{e.preventDefault();const n=$('#an').value.trim();n?start(n):$('#am').textContent='Vul in wat je gaat doen.'};
   $('#al').onclick=()=>{const n=$('#an').value.trim();open_(()=>rondAf({naam:n,s:Date.now()-18e5},Date.now(),false))};
@@ -234,13 +237,78 @@ function rondAf(a,eind,liep){
   $('#rv').onclick=sluit;
   $('#rw').onclick=e=>{const b=e.target;if(!b.dataset.zeker){b.dataset.zeker=1;b.textContent='Zeker weten?';return}bak('.bezig',null);sluit();loop();sendFood()};
 }
+/* ---- live hartslag: rechtstreeks van de band via Bluetooth (standaard hartslagprofiel), wordt nergens bewaard ---- */
+const ZONES=[[0,'Rustig','#8d86a0'],[.6,'Licht','#35c4b5'],[.7,'Matig','#78bafb'],[.8,'Zwaar','#ff9d5c'],[.9,'Maximaal','#c08bff']]; /* zelfde grenzen als in het dashboard */
+const HR={dev:null,bpm:0,at:0,staat:'',fout:'',beurt:0,slot:null};
+const hrNu=()=>HR.bpm&&Date.now()-HR.at<1e4?HR.bpm:0;
+const slaap=ms=>new Promise(r=>setTimeout(r,ms));
+function hrLees(d){
+  const f=d.getUint8(0),b=f&1?d.getUint16(1,true):d.getUint8(1);
+  HR.bpm=(f&6)===4?0:b;HR.at=Date.now();hrToon(); /* 4: de band meldt dat hij geen contact met je huid heeft */
+}
+async function hrLijn(beurt){
+  const g=await HR.dev.gatt.connect();
+  if(beurt!==HR.beurt){if(!HR.staat)g.disconnect();return}
+  const c=await(await g.getPrimaryService('heart_rate')).getCharacteristic('heart_rate_measurement');
+  c.addEventListener('characteristicvaluechanged',e=>hrLees(e.target.value));await c.startNotifications();
+}
+/* Valt de verbinding weg, dan proberen we het 10 minuten lang opnieuw. */
+async function hrVerbind(opnieuw){
+  const beurt=++HR.beurt,tot=Date.now()+6e5;HR.fout='';HR.staat=opnieuw?'weg':'zoekt';hrToon();
+  for(let w=1e3;;w=Math.min(w*2,15e3)){
+    try{await hrLijn(beurt);if(beurt!==HR.beurt)return;if(!HR.dev.gatt.connected)throw Error();HR.staat='aan';hrWakker();return hrToon()}
+    catch{
+      if(beurt!==HR.beurt)return;
+      if(!opnieuw&&w>=4e3||Date.now()>tot){hrStop();HR.fout='Verbinden lukt niet. Staat Share heart rate nog aan in Google Health? Probeer het dan opnieuw.';return hrToon()}
+      await slaap(w);if(beurt!==HR.beurt)return;
+    }
+  }
+}
+async function hrKies(){
+  HR.fout='';
+  try{
+    if(!await navigator.bluetooth.getAvailability())throw Error('uit');
+    const d=await navigator.bluetooth.requestDevice({filters:[{services:['heart_rate']},{namePrefix:'Fitbit'},{namePrefix:'Google Fitbit'}],optionalServices:['heart_rate']});
+    if(!bak('.bezig'))return;
+    if(d!==HR.dev){hrStop();HR.dev=d;d.addEventListener('gattserverdisconnected',()=>{if(HR.dev===d&&HR.staat==='aan')hrVerbind(true)})}
+    await hrVerbind();
+  }catch(e){HR.fout=e.message==='uit'?'Zet eerst Bluetooth aan op je telefoon.':e.name==='NotFoundError'?'Geen band gekozen. Stond je Fitbit er niet bij? Zet dan eerst Share heart rate aan, zoals hieronder staat.':'Chrome mag Bluetooth niet gebruiken. Geef Chrome toestemming voor Apparaten in de buurt.';hrToon()}
+}
+function hrStop(){HR.beurt++;HR.staat='';HR.bpm=0;try{HR.dev?.gatt.disconnect()}catch{}HR.slot?.release().catch(()=>{});HR.slot=null}
+/* Scherm aan houden: met het scherm uit zet Android de app stil. */
+async function hrWakker(){
+  if(!HR.staat||document.hidden||HR.slot&&!HR.slot.released)return;
+  try{const s=await navigator.wakeLock.request('screen');if(HR.staat)HR.slot=s;else s.release()}catch{}
+}
+document.addEventListener('visibilitychange',hrWakker);
+function hrToon(){
+  const el=$('#hs');if(!el)return;
+  const b=hrNu(),max=META?.hrmax,z=b&&max?ZONES.findLastIndex(x=>b>=x[0]*max):-1;
+  el.querySelector('b').textContent=b||'–';
+  $('#hz').textContent=z>=0?`${ZONES[z][1]}, ${Math.round(b/max*100)}% van je maximum`:'';
+  $('#hzs').hidden=!max;[...$('#hzs').children].forEach((x,i)=>x.classList.toggle('nu',i===z));
+  $('#hm').textContent=HR.fout||{zoekt:'Verbinden met je band…',weg:'Verbinding weg, ik probeer het opnieuw…',aan:b?'Laat de app open. Je scherm blijft aan zolang je hartslag binnenkomt.':'Verbonden, maar ik krijg geen hartslag. Zit je band goed om?'}[HR.staat]||'';
+  $('#hk').hidden=!!HR.staat;$('#hu').hidden=!HR.staat;$('#hh').hidden=HR.staat==='aan';
+}
+function livePaneel(){
+  const a=bak('.bezig'),el=$('#set>div');if(!a)return sluit();
+  el.innerHTML=`<h1>${esc(a.naam)}</h1><p class="klok" id="klok"></p>`+(navigator.bluetooth?`<div class="hs" id="hs"><b>–</b><span>bpm</span><p id="hz"></p></div>
+<div class="zones" id="hzs">${ZONES.map(z=>`<i style="--k:${z[2]}">${z[1]}</i>`).join('')}</div>
+<p class="soft" id="hm" role="status"></p><button type="button" class="btn pri wide" id="hk">Hartslag live volgen</button><button type="button" class="btn wide" id="hu">Hartslag loskoppelen</button>
+<details id="hh"><summary>Zo zet je het aan op je Fitbit</summary><ol><li>Open Google Health en tik linksboven op <b>Connections</b> en dan op je Fitbit Air.</li><li>Tik op <b>Share heart rate</b> en dan op <b>Get started</b>.</li><li>Kom hier terug, tik op <b>Hartslag live volgen</b> en kies je Fitbit.</li></ol><p class="soft">Delen kost extra batterij. Zet het na afloop weer uit.</p></details>`
+  :'<p class="soft">Live hartslag werkt alleen in Chrome op je telefoon of pc. Je hartslag komt later in je dashboard, zodra je band heeft gesynchroniseerd.</p>')+'<button type="button" class="btn wide" id="hd">Naar je dashboard</button>';
+  $('#hd').onclick=sluit;
+  if(navigator.bluetooth){$('#hk').onclick=hrKies;$('#hu').onclick=()=>{hrStop();HR.fout='';hrToon()}}
+  loop();
+}
 let tik=0;
 function loop(){
-  const a=bak('.bezig');clearInterval(tik);$('#loop').hidden=!a||!LINK;if(!a)return;
-  const f=()=>{const s=Math.max(0,Math.floor((Date.now()-a.s)/1000)),h=Math.floor(s/3600);$('#loop i').textContent=(h?h+':':'')+String(Math.floor(s/60)%60).padStart(h?2:1,'0')+':'+String(s%60).padStart(2,'0')};
+  const a=bak('.bezig');clearInterval(tik);$('#loop').hidden=!a||!LINK;if(!a)return hrStop();
+  const f=()=>{const s=Math.max(0,Math.floor((Date.now()-a.s)/1000)),h=Math.floor(s/3600);const t=(h?h+':':'')+String(Math.floor(s/60)%60).padStart(h?2:1,'0')+':'+String(s%60).padStart(2,'0'),b=hrNu();$('#loop i').textContent=t+(b?`, ${b} bpm`:'');if($('#klok'))$('#klok').textContent=t;hrToon()};
   $('#loop b').textContent=a.naam;f();tik=setInterval(f,1000);
 }
-$('#loop button').onclick=()=>{const a=bak('.bezig'),t=Date.now();if(a)open_(()=>rondAf(a,t,true))};
+$('#loop .naar').onclick=()=>open_(livePaneel);
+$('#loop .pri').onclick=()=>{const a=bak('.bezig'),t=Date.now();if(a)open_(()=>rondAf(a,t,true))};
 addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
   if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;hist()}
@@ -438,7 +506,7 @@ addEventListener('online',()=>check());
 if('serviceWorker'in navigator){
   /* Nieuwe versie van de app: meteen tonen, tenzij je net iets invult bij de instellingen. */
   let had=!!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!setOpen&&LINK){had=false;location.reload()}had=true});
+  navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had&&!setOpen&&!HR.staat&&LINK){had=false;location.reload()}had=true});
   navigator.serviceWorker.register('sw.js');
 }
 </script></body></html>
