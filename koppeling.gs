@@ -2,6 +2,7 @@
  * Koppeling tussen de Health app en je eigen Google Drive.
  * - Kijkt elke 5 minuten of er een nieuwe export in Drive staat en start dan het bijwerken op GitHub.
  * - Geeft het nieuwste dashboard aan de app op je telefoon, en je laatste voeding rechtstreeks uit het bestand van je voedingsapp.
+ * - Vraagt je Fitbit-koppeling om meteen bij Google te kijken als je de app opent of ververst.
  * - Geeft de stand van vandaag door (stappen, cardio, activiteiten) die je Fitbit-koppeling klaarzet, en bewaart het gewicht en de activiteiten die je zelf invult.
  * - Stuurt 's ochtends een seintje naar je telefoon over je nacht. In dat seintje staan geen gegevens: je telefoon haalt de tekst zelf op via je geheime link.
  * De link die je bij het implementeren krijgt is geheim: wie hem heeft, kan je gezondheidsgegevens lezen.
@@ -9,9 +10,9 @@
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const VERSIE = 4;                  // zo weet de app of dit script bijgewerkt moet worden
+const VERSIE = 5;                  // zo weet de app of dit script bijgewerkt moet worden
 const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv',
-  M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
+  M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', F_VRAAG = 'nu-ophalen.txt', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
 const RUST_APP = 60000;            // open je de Health app zelf, dan is 1 minuut genoeg
@@ -52,6 +53,7 @@ function doPost(e) {
     const s = metSlot(() => bekijk(true, m.action === 'start', RUST_APP));
     s.ok = true;
     s.versie = VERSIE;
+    try { s.gevraagd = !s.bezig && vraagFitbit(); } catch (err) { s.gevraagd = false; }
     s.meld = metSlot(meldStand);
     try { s.voeding = laatsteVoeding(); } catch (err) { s.voeding = { fout: String(err && err.message || err) }; }
     try { s.vandaag = leesJson(M_FITBIT, F_VANDAAG); } catch (err) { s.vandaag = null; }
@@ -63,6 +65,14 @@ function doPost(e) {
   } catch (err) {
     return antwoord({ ok: false, error: String(err && err.message || err) });
   }
+}
+
+/* Wijzigt een bestandje dat de Fitbit-koppeling elke minuut bekijkt. Hooguit eens per 2 minuten, want de app vraagt vaker om de stand. */
+function vraagFitbit() {
+  const f = bestand(map(M_FITBIT), F_VRAAG);
+  if (!f) return false;
+  if (Date.now() - f.getLastUpdated().getTime() >= 120000) f.setContent('Seintje van de Health app. ' + new Date().toISOString());
+  return true;
 }
 
 function metSlot(fn) {
@@ -252,7 +262,7 @@ function antwoord(o) {
 }
 
 /* ------------------------------------------------------------------ meldingen */
-const WACHT = 30;                  // zoveel minuten na de meldtijd wacht hij nog op een export die al binnen is maar nog verwerkt wordt
+const WACHT = 30;                  // zoveel minuten na de meldtijd wacht hij nog op gegevens die al binnen zijn maar nog verwerkt worden
 const PUSHDIENSTEN = /^https:\/\/([\w-]+\.)*(fcm\.googleapis\.com|push\.services\.mozilla\.com|push\.apple\.com|notify\.windows\.com)\//;
 
 function lees(k, anders) {
@@ -281,7 +291,7 @@ function meldInstellen(m) {
 
 /**
  * Eén bericht per dag over je nacht. Wijkt er iets echt af, dan komt het zodra de gegevens er zijn, anders op de meldtijd.
- * Is er op de meldtijd nog geen slaap, dan vraagt hij om een export en volgt het bericht over je nacht daarna alsnog.
+ * Is er op de meldtijd nog geen slaap, dan meldt hij dat en volgt het bericht over je nacht daarna alsnog.
  */
 function meldingen(s) {
   const m = lees('MELD', null);
@@ -292,7 +302,9 @@ function meldingen(s) {
   if (st.dag !== dag) st = { dag: dag, afw: [] };
   if (c && c.dag === dag && c.wek !== null) {
     const nieuw = c.afw.filter(a => !st.afw.includes(a.k));
-    if (!st.nacht && (later >= 0 || nieuw.length)) {
+    // Vroeg opgehaalde slaap kan nog veranderen. Waarschuw pas voor de meldtijd als er een half uur na het opstaan nog is gemeten.
+    const zeker = min(c.exp.slice(11)) - c.wek * 60 >= 30;
+    if (!st.nacht && (later >= 0 || nieuw.length && zeker)) {
       const b = nachtbericht(c);
       stuur(b.titel, b.tekst, 'nacht');
       st.nacht = 1;
@@ -306,8 +318,8 @@ function meldingen(s) {
     const bezig = vandaag && !s.fout && !s.mislukt && (s.bezig || !c || c.exp < export_);
     if (bezig && later < WACHT) return;
     if (s.fout || s.mislukt || bezig) stuur('Je dashboard is niet bijgewerkt', (s.fout || 'Het bijwerken is mislukt.') + ' Open de app om het op te lossen.', 'nacht');
-    else if (vandaag) stuur('Je slaap van vannacht ontbreekt', 'De export van ' + export_.slice(11) + ' was te vroeg. Synchroniseer je Fitbit en exporteer opnieuw, dan krijg je je overzicht.', 'nacht');
-    else stuur('Nog geen slaapgegevens', 'Synchroniseer je Fitbit en maak een export in Health Connect, dan krijg je je overzicht van vannacht.', 'nacht');
+    else if (vandaag) stuur('Je slaap van vannacht ontbreekt', 'Open Google Health, dan synchroniseert je Fitbit. Open daarna je Health app, dan wordt je slaap meteen opgehaald.', 'nacht');
+    else stuur('Nog geen slaapgegevens', 'Open Google Health, dan synchroniseert je Fitbit. Open daarna je Health app, dan wordt je slaap meteen opgehaald.', 'nacht');
     st.vraag = 1;
     bewaar('MELD_DAG', st);
   }
@@ -319,7 +331,7 @@ function nachtbericht(c) {
   let nacht = 'Van ' + klok(c.bed) + ' tot ' + klok(c.wek);
   if (c.score !== null) nacht += ', slaapscore ' + Math.round(c.score);
   r.push(nacht + '.');
-  if (c.wekN !== null && c.wekN - c.wek > 2) r.push('Dat is vroeg voor jou. Klopt het niet, exporteer dan opnieuw.');
+  if (c.wekN !== null && c.wekN - c.wek > 2) r.push('Dat is vroeg voor jou. Klopt het niet, open dan Google Health en daarna je Health app.');
   const h = [];
   const al = k => c.afw.some(a => a.k === k);   // staat al bij de afwijkingen
   if (c.hrv !== null && !al('hrv')) h.push('HRV ' + Math.round(c.hrv) + ' ms' + (c.hrvN === null ? '' : ' (normaal ' + Math.round(c.hrvN) + ')'));

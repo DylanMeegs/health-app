@@ -46,7 +46,7 @@ input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
-const SCRIPT=4; /* gelijk aan VERSIE in koppeling.gs */
+const SCRIPT=5; /* gelijk aan VERSIE in koppeling.gs */
 let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
@@ -367,10 +367,14 @@ async function check(action='status'){
 function plan(){
   clearTimeout(timer);if(document.hidden||!LINK)return;
   waitFrom=S?.bezig?waitFrom||Date.now():0;
-  const ms=S?.bezig?(Date.now()-waitFrom<9e5?12e3:12e4):!fresh()?6e4:3e5;
+  const ms=S?.bezig?(Date.now()-waitFrom<9e5?12e3:12e4):vraagt()?2e4:!nacht()?6e4:3e5;
   timer=setTimeout(check,ms);
 }
 const keyDays=()=>S?.verloopt?Math.ceil((S.verloopt-Date.now())/864e5):null;
+/* Net geopend of ververst: de koppeling kijkt nu bij Google, dus kijk een paar minuten vaker of er iets binnen is. */
+let kijkt=Date.now();
+const vraagt=()=>!!S?.gevraagd&&Date.now()-kijkt<24e4;
+const nacht=()=>fresh()&&META.day===today()&&META.wake!=null;
 const fresh=()=>META?.exp.slice(0,10)===today();
 
 /* ---- balk ---- */
@@ -385,9 +389,10 @@ function state(){
   if(S.mislukt)return['warn','Bijwerken mislukt',shown+' Tik op de pijl om het opnieuw te proberen.'];
   if(!COPY)return['warn','Er staat nog geen dashboard in Drive',''];
   if(nieuw)return['busy','Er staan nieuwe gegevens klaar',shown];
+  if(!nacht()&&vraagt())return['busy','Je slaap ophalen bij Google…',shown+' Duurt ongeveer 3 minuten. Je ziet het hier vanzelf.'];
   if(!fresh())return['warn','Nog geen gegevens van vandaag',shown+' Open Google Health, dan synchroniseert je Fitbit. De rest gaat vanzelf.'];
-  if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Open Google Health, dan synchroniseert je Fitbit. Je slaap komt daarna vanzelf, vanaf een half uur na het opstaan.`];
-  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig voor activiteiten en gewicht. Tik hier voor de stappen.'];
+  if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Open Google Health, dan synchroniseert je Fitbit. Tik daarna hier op de pijl, dan wordt je slaap meteen opgehaald.`];
+  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig om je slaap sneller op te halen. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
   return['good','Bijgewerkt',live>exp?`Vandaag gemeten tot ${live.slice(11)}, rest van je dashboard van ${when(exp)}`:`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
@@ -396,7 +401,7 @@ function paint(){
   $('#bar').hidden=!LINK;$('#view').hidden=setOpen||!LINK||!COPY;$('#set').hidden=!setOpen&&!!LINK;
   if(LINK){const[c,a,b]=state();$('#bar').className=c;$('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
 }
-$('#ref').onclick=()=>check(S?.mislukt||S&&META&&nieuwer(S.health,META.exp)?'start':'status');
+$('#ref').onclick=()=>{kijkt=Date.now();check(S?.mislukt||S&&META&&nieuwer(S.health,META.exp)?'start':'status')};
 $('#st').onclick=()=>{
   if(setOpen||!S)return;
   if((S.versie||1)<SCRIPT)$('#gear').onclick();
@@ -450,10 +455,10 @@ async function meldPaneel(){
 const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
 const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
 <li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
-const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om activiteiten en je gewicht te kunnen bewaren. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
+const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om nieuwe Fitbit-gegevens meteen op te halen als je de app opent. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
 <ol><li><button class="btn pri" id="plain">Code kopiëren</button><p class="soft" id="pmsg" role="status"></p></li>
 <li>Open op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> het script van deze app (niet dat van je workout app of voedingsapp), vervang alles door de code en bewaar.</li>
-<li>Kies bovenin de functie <b>instellen</b>, klik op <b>Uitvoeren</b> en geef toestemming. Het script mag dan ook een bestand bewaren.</li>
+<li>Kies bovenin de functie <b>instellen</b>, klik op <b>Uitvoeren</b> en geef toestemming als daarom wordt gevraagd.</li>
 <li>Kies Implementeren, <b>Implementaties beheren</b>, en klik op het potlood.</li><li>Kies bij Versie <b>Nieuwe versie</b> en klik op Implementeren.</li><li>Open deze app opnieuw.</li></ol>`;
 function settings(){
   const el=$('#set>div');
@@ -468,7 +473,7 @@ function settings(){
     $('#go').onclick=link;
   }else{
     const v=S?.verloopt,d=keyDays();
-    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Meldingen</h2><div id="meld"></div><h2>Bijwerken</h2><p>Je Fitbit-gegevens komen vanzelf binnen: de koppeling kijkt elk kwartier. Daarna, en na elke training in de workout app, wordt het dashboard bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
+    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Meldingen</h2><div id="meld"></div><h2>Bijwerken</h2><p>Je Fitbit-gegevens komen vanzelf binnen: de koppeling kijkt elk kwartier, en binnen een minuut als je deze app opent of ververst. Daarna, en na elke training in de workout app, wordt het dashboard bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
 <button class="btn" id="force">Nu opnieuw maken</button>
 <h2>Je andere apps</h2><p><a class="btn" href="https://dylanmeegs.github.io/workout-log/" target="_blank" rel="noopener">Workout app</a> <a class="btn" href="https://dylanmeegs.github.io/voeding-app/" target="_blank" rel="noopener">Voedingsapp</a></p>
 <details><summary>Zo werken de apps samen</summary><ul><li><b>Workout app:</b> zet na elke training je sets in Drive. Het dashboard maakt daar je kracht, sets per spier en volgende training van.</li>
@@ -509,7 +514,7 @@ async function link(){
   try{const o=await call({action:'status',have:null},u);LINK=u;localStorage.setItem(KEY+'.link',u);await take(o);setOpen=false;paneel=null;paint();plan()}catch(e){if(LINK===u){err=e.message;paint()}else say(e.message)}
 }
 
-document.addEventListener('visibilitychange',()=>document.hidden?clearTimeout(timer):check());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearTimeout(timer);else{kijkt=Date.now();check()}});
 addEventListener('online',()=>check());
 (async()=>{
   if(!LINK){settings();return paint()}
