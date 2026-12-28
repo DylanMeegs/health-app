@@ -193,7 +193,7 @@ function dagMsg(){
   const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
   const c=v&&cardio(v),w=o.gewicht.at(-1);
   return{nacht:nachtMsg(v),kracht:krachtMsg(),hr:v?.hr?[v.dag,v.hr]:null,loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
-    tekst:v?`${c.tekst} Gemeten tot ${u(v.laatste)}. Dit loopt mee zodra je Fitbit synchroniseert met Google Health.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
+    tekst:v?`${c.tekst} Gemeten tot ${u(Math.min(...Object.values(v.van||{}).filter(Boolean),v.laatste))}. Dit loopt mee zodra je Fitbit synchroniseert met Google Health.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
     act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
     gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
 }
@@ -362,7 +362,7 @@ async function unpack(t){
 /* ---- rechtstreeks bij Google: je nacht, je hartslag en de stand van vandaag ----
    De koppeling geeft alleen een tijdelijke leessleutel; de cijfers komen van Google zelf. Lukt het niet, dan blijft de gewone weg via Drive werken. */
 const RT={sleutel:null,tot:0,bezig:null,t:0,duur:bak('.duur'),net:true,fout:''}; /* net: de app is net geopend, dus deze keer telt voor de gemeten tijd */
-const duurTekst=()=>(RT.duur?` De laatste keer dat je de app opende of er iets nieuws was, duurde dat ${(RT.duur.ms/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})} seconden (${stamp(RT.duur.op).slice(11)}).`:'')+(RT.fout?` Net lukte het niet (${esc(RT.fout)}).`:RT.duur?'':' De gemeten tijd komt hier zo te staan.');
+const duurTekst=()=>(RT.duur?` De laatste keer dat je de app opende of er iets nieuws was, duurde dat ${(RT.duur.ms/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})} seconden (${stamp(RT.duur.op).slice(11)}).`:'')+(RT.fout?` Net lukte het niet (${esc(RT.fout)}).`:VANDAAG?.mis?.length?` Nog niet alles kwam binnen (${esc(VANDAAG.mis.join(', '))}). De app probeert het opnieuw.`:RT.duur?'':' De gemeten tijd komt hier zo te staan.');
 const kd=d=>{const[year,month,day]=d.split('-').map(Number);return{date:{year,month,day}}},erbij=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10),num=x=>x==null||isNaN(+x)?null:+x;
 async function rtSleutel(){
   if(!RT.sleutel){const t=bak('.toegang');if(t)Object.assign(RT,t)}
@@ -371,6 +371,7 @@ async function rtSleutel(){
   RT.sleutel=o.sleutel;RT.tot=o.tot;bak('.toegang',{sleutel:o.sleutel,tot:o.tot});return o.sleutel;
 }
 async function rtHaal(pad,body){
+  if(!RT.sleutel)throw Error('sleutel verlopen');
   const r=await fetch('https://health.googleapis.com/v4/users/me/dataTypes/'+pad,{method:body?'POST':'GET',credentials:'omit',referrerPolicy:'no-referrer',signal:AbortSignal.timeout?.(15000),
     headers:{Authorization:'Bearer '+RT.sleutel,...body?{'Content-Type':'application/json'}:{}},body:body&&JSON.stringify(body)});
   if(r.status===401){RT.sleutel=null;RT.tot=0;bak('.toegang',null)}
@@ -391,11 +392,11 @@ async function rtAlles(){
   const d=today(),m=erbij(d,1),wd=(new Date(d+'T12:00:00Z').getUTCDay()+6)%7,ma=erbij(d,-wd);
   const som=async(t,k,v,deel)=>{const x=(await rtDagen(t,d,m))[0]?.[k];return num(x?.[v])===null?null:x[v]/deel};
   const dagcijfer=async(t,k,v)=>num((await rtLijst(t,`${t.replace(/-/g,'_')}.date >= "${d}" AND ${t.replace(/-/g,'_')}.date < "${m}"`,5))[0]?.[k]?.[v]);
-  const los=p=>p.catch(()=>undefined); /* mist er één onderdeel, dan blijft de rest staan */
-  const[laatste,stappen,kcal,km,azm,sport,slaap,hr,rhr,hrv,resp]=await Promise.all([rtLaatste(),los(som('steps','steps','countSum',1)),los(som('active-energy-burned','activeEnergyBurned','kcalSum',1)),los(som('distance','distance','millimetersSum',1e6)),
-    los(rtDagen('active-zone-minutes',ma,m)),los(rtLijst('exercise',`exercise.interval.civil_start_time >= "${erbij(d,-1)}" AND exercise.interval.civil_start_time < "${m}"`,25)),
-    los(rtLijst('sleep',`sleep.interval.civil_end_time >= "${d}" AND sleep.interval.civil_end_time < "${m}"`,25)),los(rtHartslag(d)),
-    los(dagcijfer('daily-resting-heart-rate','dailyRestingHeartRate','beatsPerMinute')),los(dagcijfer('daily-heart-rate-variability','dailyHeartRateVariability','averageHeartRateVariabilityMilliseconds')),los(dagcijfer('daily-respiratory-rate','dailyRespiratoryRate','breathsPerMinute'))]);
+  const mis=[],los=(f,naam)=>f().catch(()=>new Promise(r=>setTimeout(r,700)).then(f)).catch(e=>{mis.push(naam+': '+e.message)}); /* lukt een onderdeel niet, dan nog één keer; daarna blijft de rest staan */
+  const[laatste,stappen,kcal,km,azm,sport,slaap,hr,rhr,hrv,resp]=await Promise.all([rtLaatste(),los(()=>som('steps','steps','countSum',1),'stappen'),los(()=>som('active-energy-burned','activeEnergyBurned','kcalSum',1),'kcal'),los(()=>som('distance','distance','millimetersSum',1e6),'km'),
+    los(()=>rtDagen('active-zone-minutes',ma,m),'cardio'),los(()=>rtLijst('exercise',`exercise.interval.civil_start_time >= "${erbij(d,-1)}" AND exercise.interval.civil_start_time < "${m}"`,25),'activiteiten'),
+    los(()=>rtLijst('sleep',`sleep.interval.civil_end_time >= "${d}" AND sleep.interval.civil_end_time < "${m}"`,25),'slaap'),los(()=>rtHartslag(d),'hartslag'),
+    los(()=>dagcijfer('daily-resting-heart-rate','dailyRestingHeartRate','beatsPerMinute'),'rusthartslag'),los(()=>dagcijfer('daily-heart-rate-variability','dailyHeartRateVariability','averageHeartRateVariabilityMilliseconds'),'HRV'),los(()=>dagcijfer('daily-respiratory-rate','dailyRespiratoryRate','breathsPerMinute'),'ademhaling')]);
   if(!laatste)return null;
   const oud=VANDAAG?.dag===d?VANDAAG:{},week=azm?Array(wd+1).fill(0):oud.week||Array(wd+1).fill(0);
   for(const x of azm||[]){const c=x.civilStartTime.date,i=Math.round((Date.UTC(c.year,c.month-1,c.day)-Date.parse(ma+'T00:00:00Z'))/864e5),z=x.activeZoneMinutes||{};if(i>=0&&i<=wd)week[i]=['sumInFatBurnHeartZone','sumInCardioHeartZone','sumInPeakHeartZone'].reduce((t,k)=>t+(num(z[k])||0),0)}
@@ -408,7 +409,9 @@ async function rtAlles(){
   }
   if(nacht)nacht={...nacht,rhr:rhr??oud.nacht?.rhr??null,hrv:hrv??oud.nacht?.hrv??null,resp:resp??oud.nacht?.resp??null};
   const g=(nieuw,k)=>nieuw===undefined?oud[k]??null:nieuw;
-  return{v:1,dag:d,laatste,stappen:g(stappen,'stappen'),kcal:g(kcal,'kcal'),km:g(km,'km'),week,training,nacht,hr:hr??oud.hr??null};
+  /* van: tot welke meting elk getal klopt. Een onderdeel dat niet lukte houdt zijn oude tijd en wordt opnieuw gevraagd. */
+  const van={};for(const[k,x]of Object.entries({stappen,kcal,km,week:azm,training:sport}))van[k]=x===undefined?oud.van?.[k]||0:laatste;
+  return{v:1,dag:d,laatste,rt:laatste,van,mis,stappen:g(stappen,'stappen'),kcal:g(kcal,'kcal'),km:g(km,'km'),week,training,nacht,hr:hr??oud.hr??null};
 }
 /* Terwijl je kijkt vraagt de app elke 15 seconden of je band iets nieuws doorgaf. Alleen dan haalt hij alles opnieuw op. */
 function rechtstreeks(alles){
@@ -417,7 +420,8 @@ function rechtstreeks(alles){
     const t0=performance.now();let nieuw=false;
     try{
       await rtSleutel();
-      if(alles||VANDAAG?.dag!==today()||!VANDAAG.hr||await rtLaatste()!==VANDAAG.laatste){
+      if(alles||VANDAAG?.dag!==today()||!VANDAAG.hr||!VANDAAG.van||VANDAAG.mis?.length&&Date.now()-RT.vol>6e4||await rtLaatste()!==VANDAAG.rt){
+        RT.vol=Date.now(); /* mist er iets, dan hooguit eens per minuut alles opnieuw */
         const had=VANDAAG?.dag===today()&&VANDAAG.nacht?.e,o=await rtAlles();
         if(o){VANDAAG=o;bak('.vandaag',o);sendFood();nieuw=true;paint();if(o.nacht&&o.nacht.e!==had&&!nacht())setTimeout(check,1500)}
       }
@@ -437,8 +441,15 @@ async function call(body,url=LINK){
   if(!o?.ok)throw Error(String(o?.error||ERR.answer));
   return o;
 }
+/* De stand uit Drive aanvullen: per onderdeel wint de nieuwste, want bij Google rechtstreeks kan er één ontbreken. */
+function neem(n){
+  const V=VANDAAG;if(V?.dag!==today()||n?.dag===today()&&n.dag!==V.dag)VANDAAG=n&&{...n,van:Object.fromEntries(DELEN.map(k=>[k,n.laatste]))};
+  else if(n?.dag===V.dag){VANDAAG={...V,laatste:Math.max(V.laatste,n.laatste),van:{...V.van}};for(const k of DELEN)if(n.laatste>(V.van?.[k]||0)){VANDAAG[k]=n[k];VANDAAG.van[k]=n.laatste}}
+  bak('.vandaag',VANDAAG);
+}
+const DELEN=['stappen','kcal','km','week','training'];
 async function take(o){
-  if('vandaag'in o&&!(VANDAAG?.dag===today()&&VANDAAG.laatste>=(o.vandaag?.dag===today()?o.vandaag.laatste:0))){VANDAAG=VANDAAG&&o.vandaag&&VANDAAG.dag===o.vandaag.dag?{...VANDAAG,...o.vandaag}:o.vandaag;bak('.vandaag',VANDAAG)}
+  if('vandaag'in o)neem(o.vandaag);
   if(o.invoer&&!o.invoer.fout){INVOER=o.invoer;bak('.invoer',INVOER)}
   if('kracht'in o)bak('.kracht',o.kracht);
   if('voeding'in o){FOOD=o.voeding;kv('readwrite',s=>s.put(FOOD,'voeding')).catch(()=>{})}
