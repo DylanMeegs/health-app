@@ -10,9 +10,9 @@
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const VERSIE = 5;                  // zo weet de app of dit script bijgewerkt moet worden
+const VERSIE = 6;                  // zo weet de app of dit script bijgewerkt moet worden
 const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv',
-  M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', F_VRAAG = 'nu-ophalen.txt', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
+  M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', F_VRAAG = 'nu-ophalen.txt', F_TOEGANG = 'toegang.json', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
 const RUST_APP = 60000;            // open je de Health app zelf, dan is 1 minuut genoeg
@@ -46,6 +46,7 @@ function doGet() {
 function doPost(e) {
   try {
     const m = JSON.parse(e.postData.contents);
+    if (m.action === 'toegang') return antwoord(Object.assign({ ok: true }, leesToegang()));   // zo kort mogelijk: hier wacht je op
     if (m.action === 'melding') return antwoord({ ok: true, melding: lees('MELDING', null) });
     if (m.action === 'meld') return antwoord(metSlot(() => meldInstellen(m)));
     if (m.action === 'invoer') return antwoord(metSlot(() => { bewaarInvoer(m); return { ok: true, invoer: laatsteInvoer() }; }));
@@ -75,6 +76,19 @@ function vraagFitbit() {
   return true;
 }
 
+/* De tijdelijke leessleutel van de Fitbit-koppeling, waarmee de app je cijfers van vandaag rechtstreeks bij Google leest. */
+function leesToegang() {
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('TOEGANG_ID');
+  let f = null;
+  if (id) try { f = DriveApp.getFileById(id); } catch (err) { f = null; }
+  if (!f || f.isTrashed()) {
+    f = bestand(map(M_FITBIT), F_TOEGANG);
+    if (f) p.setProperty('TOEGANG_ID', f.getId());
+  }
+  const t = f ? JSON.parse(f.getBlob().getDataAsString('UTF-8')) : {};
+  return t.tot - Date.now() > 60000 ? { sleutel: t.sleutel, tot: t.tot } : { sleutel: null, tot: 0 };
+}
+
 function metSlot(fn) {
   const lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -89,8 +103,9 @@ function bekijk(magStarten, forceer, rust, zuinig) {
   const p = PropertiesService.getScriptProperties(), nu = Date.now();
   const s = { health: nieuwste(M_HEALTH, /\.(zip|db)$/i), training: nieuwste(M_TRAINING, /\.csv$/i), bezig: false, mislukt: false, fout: '' };
   const telt = Math.max(s.health || 0, s.training && nu - s.training >= (rust || 0) ? s.training : 0, oudeVoeding(p, s.health, nu, rust || 0), rustig(nieuwste(M_INVOER, /^health-app-invoer\.json$/), nu));
-  // Niets nieuws sinds de vorige geslaagde run: dan hoeft GitHub niet gevraagd te worden.
-  if (zuinig && telt <= Number(p.getProperty('VERWERKT') || 0)) return s;
+  s.verloopt = Number(p.getProperty('VERLOOPT')) || null;
+  // Niets nieuws sinds de vorige geslaagde run: dan hoeft GitHub niet gevraagd te worden. Net zelf gestart: dan wel, anders zie je niet dat hij bezig is.
+  if (telt <= Number(p.getProperty('VERWERKT') || 0) && (zuinig || !forceer && nu - Number(p.getProperty('GESTART') || 0) > 600000)) return s;
   try {
     const r = github('actions/workflows/' + WORKFLOW + '/runs?per_page=1').workflow_runs[0];
     const begin = r ? new Date(r.created_at).getTime() : 0, gestart = Number(p.getProperty('GESTART') || 0);
@@ -233,13 +248,18 @@ function datum(t) {
   return m ? Date.UTC(+m[1], m[2] - 1, +m[3]) : 0;
 }
 
+/* Zoeken op naam is traag. Daarom onthoudt dit script welke map het was, en zoekt het pas opnieuw als die weg is. */
+const GEVONDEN = {};
 function map(naam) {
+  if (GEVONDEN[naam]) return GEVONDEN[naam];
+  const p = PropertiesService.getScriptProperties(), id = p.getProperty('MAP_' + naam);
+  if (id) try { const d = DriveApp.getFolderById(id); if (!d.isTrashed()) return GEVONDEN[naam] = d; } catch (err) { /* map is weg: zoek opnieuw */ }
   const h = DriveApp.getFoldersByName(HOOFDMAP);
   while (h.hasNext()) {
     const f = h.next();
     if (f.isTrashed()) continue;
     const it = f.getFoldersByName(naam);
-    while (it.hasNext()) { const d = it.next(); if (!d.isTrashed()) return d; }
+    while (it.hasNext()) { const d = it.next(); if (!d.isTrashed()) { p.setProperty('MAP_' + naam, d.getId()); return GEVONDEN[naam] = d; } }
   }
   return null;
 }
