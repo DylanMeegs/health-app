@@ -10,8 +10,8 @@
 const SLEUTEL = '';   // de app vult hier je GitHub-sleutel in; "instellen" bewaart hem daarna in dit project
 const REPO = 'DylanMeegs/health-dashboard';
 const WORKFLOW = 'briefing.yml';
-const VERSIE = 6;                  // zo weet de app of dit script bijgewerkt moet worden
-const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_VOEDING = 'voeding-app-dagen.csv',
+const VERSIE = 7;                  // zo weet de app of dit script bijgewerkt moet worden
+const HOOFDMAP = 'Health dashboard', M_HEALTH = 'Health connect', M_TRAINING = 'Workout log exports', M_BRIEFING = 'Briefing', M_VOEDING = 'Voeding app', F_KRACHT = 'workoutlog-app.csv', F_VOEDING = 'voeding-app-dagen.csv',
   M_FITBIT = 'Fitbit', F_VANDAAG = 'vandaag.json', F_VRAAG = 'nu-ophalen.txt', F_TOEGANG = 'toegang.json', M_INVOER = 'Health app', F_INVOER = 'health-app-invoer.json';
 const MAX_PER_DAG = 20;            // zoveel keer per dag start het bijwerken hooguit vanzelf
 const RUST_TRIGGER = 10 * 60000;   // de workout app bewaart vaak: wacht tot er 10 minuten niets meer is veranderd
@@ -59,6 +59,7 @@ function doPost(e) {
     try { s.voeding = laatsteVoeding(); } catch (err) { s.voeding = { fout: String(err && err.message || err) }; }
     try { s.vandaag = leesJson(M_FITBIT, F_VANDAAG); } catch (err) { s.vandaag = null; }
     try { s.invoer = laatsteInvoer(); } catch (err) { s.invoer = { fout: String(err && err.message || err) }; }
+    try { s.kracht = krachtVandaag(); } catch (err) { s.kracht = null; }
     const f = dashboard();
     s.dashboard = f ? f.getLastUpdated().getTime() : null;
     if (f && s.dashboard !== m.have) s.html = Utilities.base64Encode(Utilities.gzip(f.getBlob()).getBytes());
@@ -196,6 +197,19 @@ function oudeVoeding(p, health, nu, rust) {
     console.warn('Voeding niet te lezen: ' + err);
     return eerder;
   }
+}
+/* Je sets van vandaag, rechtstreeks uit het bestand dat je workout app na een training bewaart. De nieuwste regels staan bovenaan. */
+function krachtVandaag() {
+  const f = bestand(map(M_TRAINING), F_KRACHT), dag = t => Utilities.formatDate(t, 'Europe/Amsterdam', 'yyyy-MM-dd'), vandaag = dag(new Date());
+  if (!f || dag(f.getLastUpdated()) !== vandaag) return null;
+  const tekst = f.getBlob().getDataAsString('UTF-8').replace(/\r\n/g, '\n'), nl = vandaag.split('-').reverse().join('/'), sets = [];
+  // Een notitie kan over meer regels lopen: splits alleen waar een nieuwe set begint.
+  for (const r of tekst.slice(tekst.indexOf('Notes\n') + 6, tekst.indexOf('-----Cardio-----')).split(/\n(?="\d\d\/\d\d\/\d{4}",")/)) {
+    if (r.slice(1, 11) !== nl) break;
+    const k = Utilities.parseCsv(r.trim())[0];
+    sets.push([k[1], k[2], Number(k[3]), Number(k[4])]);
+  }
+  return { dag: vandaag, tijd: f.getLastUpdated().getTime(), sets: sets };
 }
 function laatsteVoeding() {
   const f = voedingBestand();

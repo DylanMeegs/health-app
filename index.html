@@ -46,7 +46,7 @@ input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px
 <main><iframe id="view" title="Health dashboard" sandbox="allow-scripts" hidden></iframe><div id="set" hidden><div></div></div></main>
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
-const SCRIPT=6; /* gelijk aan VERSIE in koppeling.gs */
+const SCRIPT=7; /* gelijk aan VERSIE in koppeling.gs */
 let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
@@ -70,6 +70,7 @@ function readMeta(html){
   const e=/Export van (\d\d)-(\d\d)-(\d{4}) (\d\d:\d\d)/.exec(html),m={exp:e?`${e[3]}-${e[2]}-${e[1]} ${e[4]}`:'',day:'',wake:null};
   try{const d=JSON.parse(/<script id="data"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1]);m.day=d.labels.at(-1);m.wake=d.series.waketime?.at(-1)??null;m.norm=Object.fromEntries(['hrv','rhr'].map(k=>{const v=(d.series[k]||[]).slice(-28).filter(x=>x!=null);return[k,v.length>9?v.reduce((a,b)=>a+b)/v.length:null]}))}catch{}
   try{m.cardio=JSON.parse(/<script id="cardio"[^>]*>([\s\S]*?)<\/script>/.exec(html)[1])}catch{}
+  {const M='januari februari maart april mei juni juli augustus september oktober november december'.split(' '),k=/Gegevens van [^<]{5,30} tot en met (\d{1,2}) ([a-z]+) (\d{4}), \d+ sets/.exec(html);m.kracht=k?`${k[3]}-${String(M.indexOf(k[2])+1).padStart(2,'0')}-${k[1].padStart(2,'0')}`:''} /* tekst bovenaan Krachttraining in het dashboard */
   m.hrmax=+/percentage van (\d{2,3}) bpm/.exec(html)?.[1]||null; /* tekst bij Tijd in hartslagzones in het dashboard */
   return m;
 }
@@ -135,6 +136,9 @@ function liveDag(first){
     n.textContent='';n.hidden=!m.nacht;
     const vakken=l=>{const t=el('div','three');t.style.margin='10px 0 8px';for(const[k,v,o]of l){const x=el('div','t');x.style.background='var(--bg)';x.append(el('small','',k),el('b','n',v),el('small','',o));t.append(x)}return t};
     if(m.nacht){n.append(el('h2','','Vannacht'),vakken(m.nacht.tegels),el('p','sub',m.nacht.tekst));n.lastChild.style.margin='0'}
+    let s=document.getElementById('live-kracht'),q=document.querySelector('#tab-kracht .seg');
+    if(!s&&q){s=el('section','card');s.id='live-kracht';q.after(s)}
+    if(s){s.textContent='';s.hidden=!m.kracht;if(m.kracht){const u=el('ul','plain');for(const[n,l]of m.kracht.lijst){const x=el('li');x.append(el('b','',n),' '+l.join(', '));u.append(x)}s.append(el('h2','','Training van vandaag'),el('p','sub',m.kracht.tekst),u)}}
     if(m.hr)window.__hartslag?.(...m.hr); /* de hartslaggrafiek van vandaag loopt mee */
     b.textContent=g.textContent='';b.append(el('h2','','Vandaag'));
     if(m.tegels.length)b.append(vakken(m.tegels));
@@ -177,12 +181,18 @@ function nachtMsg(v){
   return{tegels:[['Geslapen',Math.floor(n.min/60)+':'+String(n.min%60).padStart(2,'0'),'uur'],['HRV',N(n.hrv),norm('hrv')||'ms'],['Rusthartslag',N(n.rhr),norm('rhr')||'bpm']],
     tekst:`Van ${u(n.s)} tot ${u(n.e)}, met ${n.diep} min diepe slaap en ${n.rem} min REM.${n.resp==null?'':` Ademhaling ${n.resp.toLocaleString('nl-NL',{maximumFractionDigits:1})} per minuut.`} Je scores en advies volgen vanzelf.`};
 }
+/* Je sets van vandaag, tot het dashboard ze zelf verwerkt heeft. */
+function krachtMsg(){
+  const k=bak('.kracht');if(!k||k.dag!==today()||!k.sets.length||META?.kracht===k.dag&&COPY.at-k.tijd>6e4)return null;
+  const per=new Map;for(const[t,n,r,g]of[...k.sets].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0)){if(!per.has(n))per.set(n,[]);per.get(n).push(`${r} × ${g.toLocaleString('nl-NL')} kg`)}
+  return{lijst:[...per],tekst:`${k.sets.length} sets, bewaard om ${stamp(k.tijd).slice(11)}. Je grafieken en volgende training volgen vanzelf.`};
+}
 function dagMsg(){
   const N=v=>v==null?'–':Math.round(v).toLocaleString('nl-NL'),v=VANDAAG?.dag===today()?VANDAAG:null,o=invoer(),eigen=o.activiteiten.filter(a=>stamp(a.e).slice(0,10)===today()),u=t=>stamp(t).slice(11);
   const dekt=x=>eigen.some(a=>Math.min(a.e,x.e)-Math.max(a.s,x.s)>.5*(x.e-x.s));
   const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
   const c=v&&cardio(v),w=o.gewicht.at(-1);
-  return{nacht:nachtMsg(v),hr:v?.hr?[v.dag,v.hr]:null,loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
+  return{nacht:nachtMsg(v),kracht:krachtMsg(),hr:v?.hr?[v.dag,v.hr]:null,loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
     tekst:v?`${c.tekst} Gemeten tot ${u(v.laatste)}. Dit loopt mee zodra je Fitbit synchroniseert met Google Health.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
     act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
     gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
@@ -430,6 +440,7 @@ async function call(body,url=LINK){
 async function take(o){
   if('vandaag'in o&&!(VANDAAG?.dag===today()&&VANDAAG.laatste>=(o.vandaag?.dag===today()?o.vandaag.laatste:0))){VANDAAG=VANDAAG&&o.vandaag&&VANDAAG.dag===o.vandaag.dag?{...VANDAAG,...o.vandaag}:o.vandaag;bak('.vandaag',VANDAAG)}
   if(o.invoer&&!o.invoer.fout){INVOER=o.invoer;bak('.invoer',INVOER)}
+  if('kracht'in o)bak('.kracht',o.kracht);
   if('voeding'in o){FOOD=o.voeding;kv('readwrite',s=>s.put(FOOD,'voeding')).catch(()=>{})}
   if(o.html){
     const html=await unpack(o.html);if(!html.includes('id="data"'))throw Error('Het dashboard in Drive is niet compleet.');
@@ -449,7 +460,7 @@ async function check(action='status'){
 function plan(){
   clearTimeout(timer);if(document.hidden||!LINK)return;
   waitFrom=S?.bezig?waitFrom||Date.now():0;
-  const ms=S?.bezig?(Date.now()-waitFrom<9e5?12e3:12e4):vraagt()?2e4:!nacht()?6e4:3e5;
+  const ms=S?.bezig?(Date.now()-waitFrom<9e5?8e3:12e4):vraagt()?2e4:!nacht()?6e4:3e5;
   timer=setTimeout(check,ms);
 }
 const keyDays=()=>S?.verloopt?Math.ceil((S.verloopt-Date.now())/864e5):null;
@@ -466,16 +477,16 @@ function state(){
   const exp=META?.exp||'',hc=S?.health?stamp(S.health):'',shown=exp?'Je dashboard is van '+when(exp)+'.':'',live=VANDAAG?.dag===today()&&VANDAAG.laatste?stamp(VANDAAG.laatste):'',nieuw=nieuwer(S?.health,exp);
   if(err)return['warn',err,shown];
   if(!S)return['busy','Controleren…',shown];
-  if(S.bezig)return['busy',nieuw?`Nieuwe gegevens van ${when(hc)} verwerken…`:'Dashboard bijwerken…',`Duurt ongeveer 2 minuten. Je ziet het hier vanzelf.`];
+  if(S.bezig)return['busy',nieuw?`Nieuwe gegevens van ${when(hc)} verwerken…`:'Dashboard bijwerken…',`Duurt ongeveer een minuut. Je ziet het hier vanzelf.`];
   if(S.fout)return['warn','Automatisch bijwerken werkt niet',S.fout];
   if(S.mislukt)return['warn','Bijwerken mislukt',shown+' Tik op de pijl om het opnieuw te proberen.'];
   if(!COPY)return['warn','Er staat nog geen dashboard in Drive',''];
   if(nieuw)return['busy','Er staan nieuwe gegevens klaar',shown];
   if(!nacht()&&VANDAAG?.dag===today()&&VANDAAG.nacht)return['busy','Je nacht is binnen','Je scores en advies volgen binnen een paar minuten vanzelf.'];
-  if(!nacht()&&vraagt())return['busy','Je slaap ophalen bij Google…',shown+' Duurt ongeveer 3 minuten. Je ziet het hier vanzelf.'];
+  if(!nacht()&&vraagt())return['busy','Je slaap ophalen bij Google…',shown+' Duurt ongeveer 2 minuten. Je ziet het hier vanzelf.'];
   if(!fresh())return['warn','Nog geen gegevens van vandaag',shown+' Open Google Health, dan synchroniseert je Fitbit. De rest gaat vanzelf.'];
   if(META.day!==today()||META.wake==null)return['warn','De slaap van vannacht ontbreekt',`Open Google Health, dan synchroniseert je Fitbit. Tik daarna hier op de pijl, dan wordt je slaap meteen opgehaald.`];
-  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig om je cijfers binnen een paar seconden te zien. Tik hier voor de stappen.'];
+  if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig om je sets van vandaag meteen te zien. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
   return['good','Bijgewerkt',live>exp?`Gemeten tot ${live.slice(11)}. Je nacht tot ${clock(META.wake)} zit in je scores.`:`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
@@ -538,7 +549,7 @@ async function meldPaneel(){
 const TOKEN='https://github.com/settings/personal-access-tokens/new?name=Health+app&description=Start+het+bijwerken+van+het+health+dashboard&expires_in=366&actions=write';
 const keyPart=`<ol><li><a href="${TOKEN}" target="_blank" rel="noopener">Maak een GitHub-sleutel</a>. Kies bij Repository access <b>Only select repositories</b> en dan <b>health-dashboard</b>. De rest staat al goed. Klik onderaan op Generate token en kopieer de sleutel.</li>
 <li><label>Plak de sleutel hier<input id="tok" type="password" autocomplete="off" placeholder="github_pat_…"></label><button class="btn" id="copy">Code kopiëren</button><p class="soft" id="cmsg" role="status">De sleutel komt in de code te staan en wordt hier niet bewaard.</p></li>`;
-const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je nacht en de cijfers van vandaag binnen een paar seconden te laten zien. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
+const UPDATE=`<h2>Script bijwerken</h2><p>Nodig om je sets meteen na je training te laten zien, zonder te wachten op het hele dashboard. Dit gaat het makkelijkst op je pc. Je link en je GitHub-sleutel blijven hetzelfde.</p>
 <ol><li><button class="btn pri" id="plain">Code kopiëren</button><p class="soft" id="pmsg" role="status"></p></li>
 <li>Open op <a href="https://script.google.com/home" target="_blank" rel="noopener">script.google.com</a> het script van deze app (niet dat van je workout app of voedingsapp), vervang alles door de code en bewaar.</li>
 <li>Kies bovenin de functie <b>instellen</b>, klik op <b>Uitvoeren</b> en geef toestemming als daarom wordt gevraagd.</li>
@@ -573,7 +584,7 @@ function settings(){
     $('#un').onclick=async e=>{
       if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
       const a=await abo().catch(()=>null);if(a){await call({action:'meld',uit:a.endpoint}).catch(()=>{});await a.unsubscribe().catch(()=>{})}localStorage.removeItem(KEY+'.meld');
-      localStorage.removeItem(KEY+'.link');for(const k of['.toegang','.duur','.vandaag','.invoer','.wacht','.bezig'])bak(k,null);await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
+      localStorage.removeItem(KEY+'.link');for(const k of['.toegang','.kracht','.duur','.vandaag','.invoer','.wacht','.bezig'])bak(k,null);await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
     };
   }
   $('#copy').onclick=copy;
