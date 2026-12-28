@@ -351,7 +351,8 @@ async function unpack(t){
 
 /* ---- rechtstreeks bij Google: je nacht, je hartslag en de stand van vandaag ----
    De koppeling geeft alleen een tijdelijke leessleutel; de cijfers komen van Google zelf. Lukt het niet, dan blijft de gewone weg via Drive werken. */
-const RT={sleutel:null,tot:0,bezig:null,t:0,ms:null,fout:''};
+const RT={sleutel:null,tot:0,bezig:null,t:0,duur:bak('.duur'),net:true,fout:''}; /* net: de app is net geopend, dus deze keer telt voor de gemeten tijd */
+const duurTekst=()=>(RT.duur?` De laatste keer dat je de app opende of er iets nieuws was, duurde dat ${(RT.duur.ms/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})} seconden (${stamp(RT.duur.op).slice(11)}).`:'')+(RT.fout?` Net lukte het niet (${esc(RT.fout)}).`:RT.duur?'':' De gemeten tijd komt hier zo te staan.');
 const kd=d=>{const[year,month,day]=d.split('-').map(Number);return{date:{year,month,day}}},erbij=(d,n)=>new Date(Date.parse(d+'T12:00:00Z')+n*864e5).toISOString().slice(0,10),num=x=>x==null||isNaN(+x)?null:+x;
 async function rtSleutel(){
   if(!RT.sleutel){const t=bak('.toegang');if(t)Object.assign(RT,t)}
@@ -403,15 +404,17 @@ async function rtAlles(){
 function rechtstreeks(alles){
   clearTimeout(RT.t);if(!LINK||document.hidden)return Promise.resolve();
   return RT.bezig??=(async()=>{
-    const t0=performance.now();
+    const t0=performance.now();let nieuw=false;
     try{
       await rtSleutel();
       if(alles||VANDAAG?.dag!==today()||!VANDAAG.hr||await rtLaatste()!==VANDAAG.laatste){
         const had=VANDAAG?.dag===today()&&VANDAAG.nacht?.e,o=await rtAlles();
-        if(o){VANDAAG=o;bak('.vandaag',o);sendFood();RT.ms=Math.round(performance.now()-t0);paint();if(o.nacht&&o.nacht.e!==had&&!nacht())setTimeout(check,1500)}
+        if(o){VANDAAG=o;bak('.vandaag',o);sendFood();nieuw=true;paint();if(o.nacht&&o.nacht.e!==had&&!nacht())setTimeout(check,1500)}
       }
       RT.fout='';
+      if(nieuw||RT.net){RT.net=false;RT.duur={ms:Math.round(performance.now()-t0),op:Date.now()};bak('.duur',RT.duur)}
     }catch(e){RT.fout=e.message}
+    if($('#duur'))$('#duur').innerHTML=duurTekst();
   })().finally(()=>{RT.bezig=null;clearTimeout(RT.t);if(!document.hidden&&LINK)RT.t=setTimeout(rechtstreeks,RT.fout?6e4:15e3)});
 }
 
@@ -475,7 +478,7 @@ function state(){
   if((S.versie||1)<SCRIPT)return['warn','Script bijwerken','Nodig om je cijfers binnen een paar seconden te zien. Tik hier voor de stappen.'];
   const kd=keyDays();
   if(kd!==null&&kd<=14)return['warn',kd<0?'GitHub-sleutel verlopen':kd===0?'GitHub-sleutel verloopt vandaag':`GitHub-sleutel verloopt over ${kd} ${kd===1?'dag':'dagen'}`,'Tik hier om hem te vernieuwen.'];
-  return['good','Bijgewerkt',live>exp?`Vandaag gemeten tot ${live.slice(11)}, rest van je dashboard van ${when(exp)}`:`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
+  return['good','Bijgewerkt',live>exp?`Gemeten tot ${live.slice(11)}. Je nacht tot ${clock(META.wake)} zit in je scores.`:`Gegevens van ${when(exp)}, nacht tot ${clock(META.wake)}`];
 }
 function paint(){
   $('#bar').hidden=!LINK;$('#view').hidden=setOpen||!LINK||!COPY;$('#set').hidden=!setOpen&&!!LINK;
@@ -553,7 +556,7 @@ function settings(){
     $('#go').onclick=link;
   }else{
     const v=S?.verloopt,d=keyDays();
-    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Meldingen</h2><div id="meld"></div><h2>Bijwerken</h2><p>Je Fitbit-gegevens komen vanzelf binnen: je nacht, je hartslag en de stand van vandaag leest de app rechtstreeks bij Google zodra je hem opent.${RT.ms?` De laatste keer duurde dat ${(RT.ms/1000).toLocaleString('nl-NL',{maximumFractionDigits:1})} seconden.`:RT.fout?` Dat lukte de laatste keer niet (${esc(RT.fout)}).`:''} Daarna, en na elke training in de workout app, worden je scores en adviezen op de achtergrond bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
+    el.innerHTML=`<h1>Instellingen</h1>${S&&(S.versie||1)<SCRIPT?UPDATE:''}<h2>Meldingen</h2><div id="meld"></div><h2>Bijwerken</h2><p>Je Fitbit-gegevens komen vanzelf binnen: je nacht, je hartslag en de stand van vandaag leest de app rechtstreeks bij Google zodra je hem opent.<span id="duur">${duurTekst()}</span> Daarna, en na elke training in de workout app, worden je scores en adviezen op de achtergrond bijgewerkt. Dat begint binnen 5 minuten, of meteen als je deze app opent. Je voeding van vandaag komt bij elk openen rechtstreeks uit je voedingsapp.</p>
 <button class="btn" id="force">Nu opnieuw maken</button>
 <h2>Je andere apps</h2><p><a class="btn" href="https://dylanmeegs.github.io/workout-log/" target="_blank" rel="noopener">Workout app</a> <a class="btn" href="https://dylanmeegs.github.io/voeding-app/" target="_blank" rel="noopener">Voedingsapp</a></p>
 <details><summary>Zo werken de apps samen</summary><ul><li><b>Workout app:</b> zet na elke training je sets in Drive. Het dashboard maakt daar je kracht, sets per spier en volgende training van.</li>
@@ -570,7 +573,7 @@ function settings(){
     $('#un').onclick=async e=>{
       if(!e.target.dataset.sure){e.target.dataset.sure=1;e.target.textContent='Tik nog eens om te ontkoppelen';return}
       const a=await abo().catch(()=>null);if(a){await call({action:'meld',uit:a.endpoint}).catch(()=>{});await a.unsubscribe().catch(()=>{})}localStorage.removeItem(KEY+'.meld');
-      localStorage.removeItem(KEY+'.link');for(const k of['.toegang','.vandaag','.invoer','.wacht','.bezig'])bak(k,null);await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
+      localStorage.removeItem(KEY+'.link');for(const k of['.toegang','.duur','.vandaag','.invoer','.wacht','.bezig'])bak(k,null);await kv('readwrite',s=>s.clear()).catch(()=>{});location.reload();
     };
   }
   $('#copy').onclick=copy;
@@ -594,7 +597,7 @@ async function link(){
   try{const o=await call({action:'status',have:null},u);LINK=u;localStorage.setItem(KEY+'.link',u);await take(o);setOpen=false;paneel=null;paint();plan();rechtstreeks()}catch(e){if(LINK===u){err=e.message;paint()}else say(e.message)}
 }
 
-document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);clearTimeout(RT.t)}else{kijkt=Date.now();rechtstreeks();check()}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){clearTimeout(timer);clearTimeout(RT.t)}else{kijkt=Date.now();RT.net=true;rechtstreeks();check()}});
 addEventListener('online',()=>{rechtstreeks();check()});
 (async()=>{
   if(!LINK){settings();return paint()}
