@@ -9,11 +9,11 @@
 <style>
 @font-face{font-family:"DM Sans";src:url(dm-sans.woff2);font-weight:100 900;font-display:swap}
 @font-face{font-family:Sora;src:url(sora.woff2);font-weight:100 800;font-display:swap}
-:root{--bg:#17131f;--surface:#100d17;--ink:#f4f0fa;--muted:#b9b0c8;--line:#443b55;--accent:#78bafb;--on:#17131f;--warm:#ff8095;--good:#4fd08f;color-scheme:dark}
+:root{--bg:#0d1020;--surface:#161b38;--ink:#f4f0fa;--muted:#b9b0c8;--line:#443b55;--accent:#78bafb;--on:#17131f;--warm:#ff8095;--good:#4fd08f;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
-#bar{display:flex;align-items:center;gap:6px;background:var(--surface);border-bottom:1px solid var(--line);padding:calc(6px + env(safe-area-inset-top)) 6px 6px 14px}
+#bar{display:flex;align-items:center;gap:6px;background:linear-gradient(90deg,#1b2c6b,#171c40 60%,#23184a);padding:calc(6px + env(safe-area-inset-top)) 6px 6px 14px}
 #dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--muted)}
 #bar.good #dot{background:var(--good)}#bar.warn #dot{background:var(--warm)}#bar.busy #dot{background:var(--accent);animation:p 1.2s ease-in-out infinite}
 @keyframes p{50%{opacity:.25}}
@@ -96,7 +96,7 @@ function live(first){
   const K=[['Calorieën','kcal','kcal','kcal_in'],['Eiwit','eiwit','g','protein'],['Koolhydraten','kh','g','carbs'],['Vet','vet','g','fat']];
   const box=(id,parent)=>{let b=document.getElementById(id);if(!b&&parent){b=el('section','card');b.id=id;parent.prepend(b)}return b};
   const show=m=>{
-    const small=box('live-kort',document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')),big=box('live-voeding',document.getElementById('tab-voeding'));
+    const small=null,big=box('live-voeding',document.getElementById('tab-voeding'));
     for(const b of[small,big]){
       if(!b)continue;b.textContent='';b.hidden=!m||b===small&&!m.nu;if(b.hidden)continue;
       b.append(el('h2','','Vandaag gegeten'),el('p','sub',m.tekst));
@@ -129,21 +129,21 @@ function liveDag(first){
   const rij=(...k)=>{const d=el('div');d.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:12px';d.append(...k);return d};
   const show=m=>{
     let b=document.getElementById('live-dag'),g=document.getElementById('live-gewicht');
-    if(!b){b=el('section','card');b.id='live-dag';(document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')).prepend(b)}
+    if(!b){b=el('section','card');b.id='live-dag';(document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')).append(b)}
     if(!g){g=el('section','card');g.id='live-gewicht';document.getElementById('tab-lichaam')?.querySelector('.kop')?.after(g)}
     let n=document.getElementById('live-nacht');
-    if(!n){n=el('section','card');n.id='live-nacht';b.before(n)}
+    if(!n){n=el('section','card');n.id='live-nacht';const k=b.parentNode.querySelector('.dagkeuze');k?k.after(n):b.parentNode.prepend(n)}
     n.textContent='';n.hidden=!m.nacht;
-    const vakken=l=>{const t=el('div','three');t.style.margin='10px 0 8px';for(const[k,v,o]of l){const x=el('div','t');x.style.background='var(--bg)';x.append(el('small','',k),el('b','n',v),el('small','',o));t.append(x)}return t};
+    const vakken=l=>{const t=el('div','three');t.style.margin='10px 0 8px';for(const[k,v,o]of l){const x=el('div','t');x.style.background='var(--inset,var(--bg))';x.append(el('small','',k),el('b','n',v),el('small','',o));t.append(x)}return t};
     if(m.nacht){n.append(el('h2','','Vannacht'),vakken(m.nacht.tegels),el('p','sub',m.nacht.tekst));n.lastChild.style.margin='0'}
     let s=document.getElementById('live-kracht'),q=document.querySelector('#tab-kracht .seg');
     if(!s&&q){s=el('section','card');s.id='live-kracht';q.after(s)}
     if(s){s.textContent='';s.hidden=!m.kracht;if(m.kracht){const u=el('ul','plain');for(const[n,l]of m.kracht.lijst){const x=el('li');x.append(el('b','',n),' '+l.join(', '));u.append(x)}s.append(el('h2','','Training van vandaag'),el('p','sub',m.kracht.tekst),u)}}
     if(m.hr)window.__hartslag?.(...m.hr); /* de hartslaggrafiek van vandaag loopt mee */
-    b.textContent=g.textContent='';b.append(el('h2','','Vandaag'));
+    b.textContent=g.textContent='';b.append(el('h2','','Bewogen vandaag'));
     if(m.tegels.length)b.append(vakken(m.tegels));
     b.append(el('p','sub',m.tekst));b.lastChild.style.margin='0';
-    if(m.act.length){const u=el('ul','plain');u.style.marginTop='12px';for(const a of m.act){const l=el('li');l.append(el('b','',a[0]),' '+a[1]);u.append(l)}b.append(u)}
+    if(m.act.length){const w=el('details'),u=el('ul','plain');w.style.marginTop='10px';w.append(el('summary','',m.act.length+(m.act.length===1?' activiteit':' activiteiten')));for(const a of m.act){const l=el('li');l.append(el('b','',a[0]),' '+a[1]);u.append(l)}w.append(u);b.append(w)}
     b.append(rij(...m.loopt?[]:[knop('activiteit','Activiteit starten')],knop('gewicht','Gewicht invullen')));
     g.append(el('h2','','Zelf invullen'),el('p','sub',m.gewicht));g.lastChild.style.margin='0';g.append(rij(knop('gewicht','Gewicht invullen')));
   };
