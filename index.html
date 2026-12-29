@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self';script-src 'self' 'unsafe-inline';style-src 'self' 'unsafe-inline';font-src 'self' data:;img-src 'self' data:;connect-src 'self' https://script.google.com https://script.googleusercontent.com https://health.googleapis.com">
 <meta name="referrer" content="no-referrer"><meta name="robots" content="noindex">
-<meta name="theme-color" content="#100d17">
+<meta name="theme-color" content="#1b2c6b">
 <title>Health dashboard</title>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="herstelmeter-192.png"><link rel="apple-touch-icon" href="herstelmeter-192.png">
 <style>
@@ -12,8 +12,8 @@
 :root{--bg:#0d1020;--surface:#161b38;--ink:#f4f0fa;--muted:#b9b0c8;--line:#443b55;--accent:#78bafb;--on:#17131f;--warm:#ff8095;--good:#4fd08f;color-scheme:dark}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html,body{height:100%}
-body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif}
-#bar{display:flex;align-items:center;gap:6px;background:linear-gradient(90deg,#1b2c6b,#171c40 60%,#23184a);padding:calc(6px + env(safe-area-inset-top)) 6px 6px 14px}
+body{margin:0;display:flex;flex-direction:column;background:var(--bg);color:var(--ink);font:15px/1.5 "DM Sans",system-ui,sans-serif;padding-top:env(safe-area-inset-top)}
+#bar{display:flex;align-items:center;gap:6px;background:linear-gradient(90deg,#1b2c6b,#171c40 60%,#23184a);padding:6px 6px 6px 14px}#bar.smal{padding:4px 14px}#bar.smal .ic{display:none}
 #dot{flex:none;width:10px;height:10px;border-radius:50%;background:var(--muted)}
 #bar.good #dot{background:var(--good)}#bar.warn #dot{background:var(--warm)}#bar.busy #dot{background:var(--accent);animation:p 1.2s ease-in-out infinite}
 @keyframes p{50%{opacity:.25}}
@@ -47,7 +47,7 @@ input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px
 <script>
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
 const SCRIPT=7; /* gelijk aan VERSIE in koppeling.gs */
-let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,tab='overzicht',scroll=0,waitFrom=0;
+let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,knoppen=!!localStorage.getItem(KEY+'.knoppen'),tab='overzicht',scroll=0,waitFrom=0;
 
 /* ---- opslag op het toestel ---- */
 const idb=new Promise((ok,no)=>{const r=indexedDB.open(KEY,1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -127,6 +127,13 @@ function liveDag(first){
   const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
   const knop=(doe,t)=>{const b=el('button','',t);b.type='button';b.style.cssText='flex:1 1 140px;min-height:44px;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);font-weight:600;cursor:pointer';b.onclick=()=>parent.postMessage({doe},'*');return b};
   const rij=(...k)=>{const d=el('div');d.style.cssText='display:flex;flex-wrap:wrap;gap:8px;margin-top:12px';d.append(...k);return d};
+  /* Instellingen en verversen staan naast de datum; de balk van de app komt alleen nog bij een melding. */
+  const R=document.querySelectorAll('.dagkeuze,#tab-meer .kop');
+  for(const r of R)for(const[doe,t,d]of[['ververs','Controleren op nieuwe gegevens','<path d="M20 11a8 8 0 1 0-2.3 6.3M20 4v7h-7"/>'],['instellingen','Instellingen','<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/>']]){
+    const b=el('button','app-knop');b.type='button';b.dataset.doe=doe;b.setAttribute('aria-label',t);b.innerHTML='<svg viewBox="0 0 24 24">'+d+'</svg>';b.onclick=()=>parent.postMessage({doe},'*');r.append(b)}
+  const druk=x=>{for(const b of document.querySelectorAll('[data-doe=ververs]')){b.classList.toggle('bezig',x);b.disabled=x}};
+  addEventListener('message',e=>{if(e.source===parent&&typeof e.data?.druk==='boolean')druk(e.data.druk)});
+  if(document.querySelector('.dagkeuze'))parent.postMessage({knoppen:1},'*');
   const show=m=>{
     let b=document.getElementById('live-dag'),g=document.getElementById('live-gewicht');
     if(!b){b=el('section','card');b.id='live-dag';(document.querySelector('#tab-overzicht .stack')||document.getElementById('tab-overzicht')).append(b)}
@@ -139,9 +146,9 @@ function liveDag(first){
     let s=document.getElementById('live-kracht'),q=document.querySelector('#tab-kracht .seg');
     if(!s&&q){s=el('section','card');s.id='live-kracht';q.after(s)}
     if(s){s.textContent='';s.hidden=!m.kracht;if(m.kracht){const u=el('ul','plain');for(const[n,l]of m.kracht.lijst){const x=el('li');x.append(el('b','',n),' '+l.join(', '));u.append(x)}s.append(el('h2','','Training van vandaag'),el('p','sub',m.kracht.tekst),u)}}
-    if(m.hr)window.__hartslag?.(...m.hr); /* de hartslaggrafiek van vandaag loopt mee */
+    if(m.hr)window.__hartslag?.(...m.hr);if(m.nu)window.__nu?.(...m.nu); /* de hartslaggrafiek van vandaag loopt mee */
     b.textContent=g.textContent='';b.append(el('h2','','Bewogen vandaag'));
-    if(m.tegels.length)b.append(vakken(m.tegels));
+    if(m.tegels.length)b.append(window.__nu?el('p','','Cardio: '+m.tegels.at(-1).slice(1).join(' ')):vakken(m.tegels)); /* stappen staan bovenaan */
     b.append(el('p','sub',m.tekst));b.lastChild.style.margin='0';
     if(m.act.length){const w=el('details'),u=el('ul','plain');w.style.marginTop='10px';w.append(el('summary','',m.act.length+(m.act.length===1?' activiteit':' activiteiten')));for(const a of m.act){const l=el('li');l.append(el('b','',a[0]),' '+a[1]);u.append(l)}w.append(u);b.append(w)}
     b.append(rij(...m.loopt?[]:[knop('activiteit','Activiteit starten')],knop('gewicht','Gewicht invullen')));
@@ -192,7 +199,7 @@ function dagMsg(){
   const dekt=x=>eigen.some(a=>Math.min(a.e,x.e)-Math.max(a.s,x.s)>.5*(x.e-x.s));
   const act=[...eigen.map(a=>({...a,hoe:a.wacht?'nog niet verstuurd':'zelf ingevuld'})),...(v?.training||[]).filter(x=>!dekt(x)).map(x=>({...x,naam:NAAM[x.naam]||x.naam,hoe:x.auto?'herkend':'zelf gestart'}))].sort((a,b)=>a.s-b.s);
   const c=v&&cardio(v),w=o.gewicht.at(-1);
-  return{nacht:nachtMsg(v),kracht:krachtMsg(),hr:v?.hr?[v.dag,v.hr]:null,loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
+  return{nacht:nachtMsg(v),kracht:krachtMsg(),hr:v?.hr?[v.dag,v.hr]:null,nu:v?[v.dag,v.stappen,nachtMsg(v)?.tegels[0][1]]:null,loopt:!!bak('.bezig'),tegels:v?[['Stappen',N(v.stappen),v.km==null?'':v.km.toLocaleString('nl-NL',{maximumFractionDigits:1})+' km'],['Actief',N(v.kcal),'kcal'],c.tegel]:[],
     tekst:v?`${c.tekst} Gemeten tot ${u(Math.min(...Object.values(v.van||{}).filter(Boolean),v.laatste))}. Dit loopt mee zodra je Fitbit synchroniseert met Google Health.`:VANDAAG?'Je Fitbit heeft vandaag nog niets doorgegeven.':'Stappen en cardio van vandaag verschijnen hier zodra de Fitbit-koppeling aanstaat.',
     act:act.map(a=>[a.naam,`${u(a.s)}, ${duur(a.e-a.s)}${a.kcal?', '+N(a.kcal)+' kcal':''} (${a.hoe})`]),
     gewicht:w?`Laatst zelf ingevuld: ${kg(w.kg)} kg${w.vet==null?'':' en '+kg(w.vet)+'% vet'}, ${when(stamp(w.t))}${w.wacht?' (nog niet verstuurd)':''}.`:'Vul je gewicht hier in, dan hoeft het niet meer in Google Health.'};
@@ -352,6 +359,8 @@ addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
   if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;hist()}
   if(typeof e.data.scroll==='number')scroll=e.data.scroll;
+  if(e.data.knoppen){localStorage.setItem(KEY+'.knoppen','1');knoppen=true;paint()}
+  if(e.data.doe==='ververs')$('#ref').onclick();else if(e.data.doe==='instellingen')open_(settings);
   if(e.data.doe==='gewicht')open_(gewichtPaneel);else if(e.data.doe==='activiteit'&&!bak('.bezig'))open_(activiteitPaneel);
 });
 async function unpack(t){
@@ -504,7 +513,9 @@ function state(){
 }
 function paint(){
   $('#bar').hidden=!LINK;$('#view').hidden=setOpen||!LINK||!COPY;$('#set').hidden=!setOpen&&!!LINK;
-  if(LINK){const[c,a,b]=state();$('#bar').className=c;$('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
+  if(LINK){const[c,a,b]=state(),smal=knoppen&&!$('#view').hidden;$('#bar').className=c+(smal?' smal':'');$('#bar').hidden=knoppen&&!setOpen&&c!=='warn';
+    $('#view').contentWindow?.postMessage({druk:c==='busy'},'*');
+    $('#st b').textContent=a;$('#st span').textContent=b;$('#ref').disabled=busy||!!S?.bezig}
 }
 $('#ref').onclick=()=>{kijkt=Date.now();rechtstreeks(true);check(S?.mislukt||S&&META&&nieuwer(S.health,META.exp)?'start':'status')};
 $('#st').onclick=()=>{
