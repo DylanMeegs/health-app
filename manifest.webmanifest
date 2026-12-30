@@ -7,8 +7,8 @@
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#101c2c",
-  "theme_color": "#101c2c",
+  "background_color": "#0c101b",
+  "theme_color": "#0c101b",
   "icons": [
     { "src": "herstelmeter-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "herstelmeter-512.png", "sizes": "512x512", "type": "image/png" },
