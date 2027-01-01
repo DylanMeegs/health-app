@@ -47,6 +47,9 @@ input,select{display:block;width:100%;font:inherit;font-size:16px;margin-top:4px
 const $=s=>document.querySelector(s),KEY='health-app',TZ='Europe/Amsterdam';
 const SCRIPT=7; /* gelijk aan VERSIE in koppeling.gs */
 let FOOD=null,LINK=localStorage.getItem(KEY+'.link')||'',S=null,COPY=null,META=null,err='',busy=false,timer=0,setOpen=false,knoppen=!!localStorage.getItem(KEY+'.knoppen'),tab='overzicht',scroll=0,waitFrom=0;
+/* Vernieuw je de app, dan blijf je op dezelfde pagina. Sluit je hem helemaal, dan begin je weer op Overzicht. */
+const plek=()=>sessionStorage.setItem(KEY+'.plek',JSON.stringify([tab,scroll]));
+try{const[t,y]=JSON.parse(sessionStorage.getItem(KEY+'.plek'));if(/^[a-z]+$/.test(t)){tab=t;scroll=+y||0}}catch{}
 
 /* ---- opslag op het toestel ---- */
 const idb=new Promise((ok,no)=>{const r=indexedDB.open(KEY,1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>ok(r.result);r.onerror=()=>no(r.error)});
@@ -80,9 +83,9 @@ async function draw(html){
   parts64??=Promise.all([fetch('chart.js').then(r=>r.text()),b64('dm-sans.woff2')]);
   const[chart,dmsans]=await parts64;
   const font=(n,d)=>`@font-face{font-family:"${n}";src:url(data:font/woff2;base64,${d});font-weight:100 900}`;
-  const start=`<style>${font('DM Sans',dmsans)}</style><script>history.replaceState=(a,b,u)=>parent.postMessage({tab:String(u).slice(1)},'*');let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
+  const start=`<style>${font('DM Sans',dmsans)}</style><script>history.replaceState=(a,b,u)=>{window.__klaar&&parent.postMessage({tab:String(u).slice(1)},'*')};let st;addEventListener('scroll',()=>{clearTimeout(st);st=setTimeout(()=>parent.postMessage({scroll:scrollY},'*'),150)},{passive:true})<\/script>`;
   const veilig=o=>JSON.stringify(o).replace(/</g,'\\u003c');
-  const end=`<script>(${live})(${veilig(foodMsg())});(${liveDag})(${veilig(dagMsg())})<\/script><script>window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0});addEventListener('message',e=>{if(e.source===parent&&e.data?.terug){window.__show?.('overzicht');scrollTo(0,0)}})<\/script>`;
+  const end=`<script>(${live})(${veilig(foodMsg())});(${liveDag})(${veilig(dagMsg())})<\/script><script>window.__klaar=1;window.__show?.(${JSON.stringify(tab)});scrollTo(0,${Number(scroll)||0});addEventListener('message',e=>{if(e.source===parent&&e.data?.terug){window.__show?.('overzicht');scrollTo(0,0)}})<\/script>`;
   const old=$('#view'),v=old.cloneNode(false); /* een nieuw venster: hetzelfde venster opnieuw vullen zou een extra stap terug opleveren */
   v.srcdoc=html.replace(/<link[^>]*fonts\.googleapis[^>]*>/,'').replace(/<script src="[^"]*chart[^"]*"><\/script>/i,()=>`<script>${chart}<\/script>`)
     .replace('</title>',()=>'</title>'+start).replace(/<\/body>/,()=>end+'</body>');
@@ -356,8 +359,8 @@ $('#loop .naar').onclick=()=>open_(livePaneel);
 $('#loop .pri').onclick=()=>{const a=bak('.bezig'),t=Date.now();if(a)open_(()=>rondAf(a,t,true))};
 addEventListener('message',e=>{
   if(e.source!==$('#view').contentWindow||!e.data)return;
-  if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;hist()}
-  if(typeof e.data.scroll==='number')scroll=e.data.scroll;
+  if(typeof e.data.tab==='string'&&/^[a-z]+$/.test(e.data.tab)&&e.data.tab!==tab){tab=e.data.tab;plek();hist()}
+  if(typeof e.data.scroll==='number'){scroll=e.data.scroll;plek()}
   if(e.data.knoppen){localStorage.setItem(KEY+'.knoppen','1');knoppen=true;paint()}
   if(e.data.doe==='ververs')$('#ref').onclick();else if(e.data.doe==='instellingen')open_(settings);
   if(e.data.doe==='gewicht')open_(gewichtPaneel);else if(e.data.doe==='activiteit'&&!bak('.bezig'))open_(activiteitPaneel);
@@ -526,7 +529,7 @@ $('#gear').onclick=()=>{if(setOpen)sluit();else open_(settings)};
 /* Terug (knop of vegen) gaat altijd eerst naar Overzicht; pas vanaf Overzicht sluit de app. */
 let leaving=false;
 function hist(){const want=setOpen&&!!LINK||tab!=='overzicht',on=!!history.state?.away;if(leaving)return;if(want&&!on)history.pushState({away:1},'');else if(!want&&on){leaving=true;history.back()}}
-addEventListener('popstate',()=>{if(leaving){leaving=false;hist();return}if(history.state?.away)return;setOpen=false;paneel=null;tab='overzicht';scroll=0;paint();$('#view').contentWindow?.postMessage({terug:1},'*')});
+addEventListener('popstate',()=>{if(leaving){leaving=false;hist();return}if(history.state?.away)return;setOpen=false;paneel=null;tab='overzicht';scroll=0;plek();paint();$('#view').contentWindow?.postMessage({terug:1},'*')});
 hist();
 
 /* ---- meldingen ---- */
